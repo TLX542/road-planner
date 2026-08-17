@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { createAgency, getGeocodedAgencies, parseAgencyInput, parseOptionalCoordinate } from "@/lib/agencies-data";
 import { geocodeAddress, safeErrorMessage, safeErrorStatus } from "@/lib/trip-planner";
-import { getAgencyComments, getVisitedAgencyIds } from "@/lib/visited-agencies";
+import { getAgencyComments, getAgencyStates } from "@/lib/visited-agencies";
 
 export async function GET() {
   let geocodedAgencies;
@@ -13,23 +13,26 @@ export async function GET() {
     return NextResponse.json({ error: "Agency data is unavailable." }, { status: 500 });
   }
 
-  // Visited state and comments already live in Redis and can safely
-  // default to empty on failure — that behavior is unchanged.
-  let visitedIds: Set<string>;
+  // State and comments live in Redis and can safely default to empty on failure.
+  let states: Map<string, number>;
   let comments: Map<string, string>;
   try {
-    [visitedIds, comments] = await Promise.all([getVisitedAgencyIds(), getAgencyComments()]);
+    [states, comments] = await Promise.all([getAgencyStates(), getAgencyComments()]);
   } catch (error) {
-    console.error("[GET /api/agencies] failed to load visited/comment state:", error);
-    visitedIds = new Set();
+    console.error("[GET /api/agencies] failed to load state/comment:", error);
+    states = new Map();
     comments = new Map();
   }
 
-  const agencies = geocodedAgencies.map((agency) => ({
-    ...agency,
-    visited: visitedIds.has(agency.id),
-    comment: comments.get(agency.id) ?? "",
-  }));
+  const agencies = geocodedAgencies.map((agency) => {
+    const state = states.get(agency.id) ?? 0;
+    return {
+      ...agency,
+      state,
+      visited: state === 1, // backward compatibility
+      comment: comments.get(agency.id) ?? "",
+    };
+  });
 
   return NextResponse.json({ agencies }, { status: 200 });
 }

@@ -334,6 +334,7 @@ export default function Home() {
   // that row's button shows a busy state rather than the whole modal.
   const [hqStockRemovingKey, setHqStockRemovingKey] = useState<string | null>(null);
   const [hqStockError, setHqStockError] = useState("");
+  const [selectedAgencyId, setSelectedAgencyId] = useState<string | null>(null);
 
   // Sync with the theme the inline layout script already applied, without
   // fighting SSR (see layout.tsx for the pre-hydration script).
@@ -500,10 +501,9 @@ export default function Home() {
     }
   }, []);
 
-  // Flips an agency's visited flag immediately (optimistic update) and
-  // persists it to the shared backend. If the save fails, the flip is
-  // rolled back so the UI never shows a state that isn't actually saved —
-  // and therefore isn't actually shared with everyone else.
+  // Cycles an agency's state through 0 (unvisited), 1 (visited), 2 (orange/needs return)
+  // and persists it to the shared backend. If the save fails, the flip is
+  // rolled back so the UI never shows a state that isn't actually saved.
   const toggleAgencyVisited = useCallback(
     (agencyId: string) => {
       const target = agencies.find((agency) => agency.id === agencyId);
@@ -511,25 +511,33 @@ export default function Home() {
         return;
       }
 
-      const nextVisited = !target.visited;
+      const currentState = target.state ?? 0;
+      const nextState = (currentState + 1) % 3;
+      const nextVisited = nextState === 1;
 
       setAgencies((current) =>
-        current.map((agency) => (agency.id === agencyId ? { ...agency, visited: nextVisited } : agency)),
+        current.map((agency) =>
+          agency.id === agencyId ? { ...agency, state: nextState, visited: nextVisited } : agency
+        ),
       );
 
       fetch(`/api/agencies/${encodeURIComponent(agencyId)}/visited`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ visited: nextVisited }),
+        body: JSON.stringify({ state: nextState }),
       })
         .then((response) => {
           if (!response.ok) {
-            throw new Error("Échec de l'enregistrement de l'état visité.");
+            throw new Error("Échec de l'enregistrement de l'état de l'agence.");
           }
         })
         .catch(() => {
           setAgencies((current) =>
-            current.map((agency) => (agency.id === agencyId ? { ...agency, visited: !nextVisited } : agency)),
+            current.map((agency) =>
+              agency.id === agencyId
+                ? { ...agency, state: currentState, visited: currentState === 1 }
+                : agency
+            ),
           );
         });
     },
@@ -810,7 +818,9 @@ export default function Home() {
   // the wall, counted once. Visited agencies are excluded too: once a stop
   // has actually been
   // handled, its screens are no longer "still to prepare" and shouldn't
-  // inflate the totals below.
+  // inflate the totals below. Agencies in state 2 (orange/needs return) are
+  // also excluded from the screen tally, as they should not contribute to
+  // screen calculations.
   //
   // `count` here is installed units only — known unused stock (spares
   // sitting in an agency's stock room, see lib/screen-math.ts) is split
@@ -830,7 +840,7 @@ export default function Home() {
 
     selectedAgencyIds.forEach((agencyId) => {
       const agency = agencies.find((candidate) => candidate.id === agencyId);
-      if (!agency || agency.visited) {
+      if (!agency || agency.visited || agency.state === 2) {
         return;
       }
 
@@ -902,13 +912,14 @@ export default function Home() {
   // alongside the road-trip-wide total above. Visited agencies are skipped
   // here too, for the same reason as screenTally above. Known stock units
   // are excluded before the math runs (withoutKnownStock), same as the
-  // pooled tally.
+  // pooled tally. Agencies in state 2 (orange/needs return) are also
+  // skipped, as they should not contribute to new-screens calculations.
   const agencyNewScreensTally = useMemo(() => {
     const rows: { id: string; name: string; newScreens: number }[] = [];
 
     selectedAgencyIds.forEach((agencyId) => {
       const agency = agencies.find((candidate) => candidate.id === agencyId);
-      if (!agency || agency.visited) {
+      if (!agency || agency.visited || agency.state === 2) {
         return;
       }
 
@@ -1156,6 +1167,9 @@ export default function Home() {
   // the agency as a waypoint instead.
   const handleAgencyMarkerClick = useCallback(
     (agency: AgencyMarker) => {
+      // Track the last clicked agency for special tally display
+      setSelectedAgencyId(agency.id);
+
       if (agencyClickMode === "waypoint") {
         addAgencyAsEarliestWaypoint(agency);
       } else if (agencyClickMode === "visited") {
@@ -1166,7 +1180,7 @@ export default function Home() {
         openCommentEditor(agency.id);
       }
     },
-    [agencyClickMode, addAgencyAsEarliestWaypoint, toggleAgencyVisited, openAgencyEditor, openCommentEditor],
+    [agencyClickMode, addAgencyAsEarliestWaypoint, toggleAgencyVisited, openAgencyEditor, openCommentEditor, setSelectedAgencyId],
   );
 
   // Every fetchTrip call re-geocodes all stops from scratch and can take a
@@ -1438,201 +1452,203 @@ export default function Home() {
         />
       ) : null}
 
-      {screenTally.length > 0 ? (
-        <div className={`topIslandLeft${mobileTallyOpen ? " sheetOpen" : ""}`}>
-          <button
-            type="button"
-            className="sheetHandle"
-            aria-label={mobileTallyOpen ? "Réduire le récapitulatif des écrans" : "Afficher le récapitulatif des écrans"}
-            aria-expanded={mobileTallyOpen}
-            onClick={() => setMobileTallyOpen((open) => !open)}
-          >
-            <span className="sheetHandleBar" aria-hidden="true"><span></span><span></span><span></span></span>
-            <span className="sheetHandleLabel">
-              Écrans{totalNewScreens > 0 ? ` — ${totalNewScreens} neuf${totalNewScreens > 1 ? "s" : ""}` : ""}
-            </span>
-          </button>
-          <section className="resultsCard" aria-live="polite">
-            <h2>Écrans pour l'ensemble du road trip</h2>
-            <ul className="screenTallyList">
-              {screenTally
-                .filter((item) => item.count > 0 || item.hsNeedingReplacementCount > 0)
-                .map((item) => {
-                  const newNeeded =
-                    newScreensNeededForCount(item.count, item.brand) +
-                    newScreensNeededForHs(item.hsNeedingReplacementCount);
-                  return (
-                    <li key={`${item.brand}-${item.model}`}>
-                      {item.brand} {item.model}
-                      {item.count > 1 ? ` ×${item.count}` : ""}
-                      {newNeeded > 0 ? (
-                        <>
-                          {" — "}
-                          <strong>{newNeeded}</strong> écran{newNeeded > 1 ? "s" : ""} neuf
-                          {newNeeded > 1 ? "s" : ""} à préparer
-                        </>
-                      ) : null}
-                    </li>
-                  );
-                })}
-            </ul>
-            {totalNewScreens > 0 ? (
-              <p>
-                Total d'écrans neufs à préparer : <strong>{totalNewScreens}</strong>
-              </p>
-            ) : null}
-            {totalNewScreensNoPooling > 0 ? (
-              <p className="tallyInfoRow">
-                Total sans mutualisation entre agences :{" "}
-                <span className="tallyValueWithInfo">
-                  <strong>{totalNewScreensNoPooling}</strong>
-                  <button
-                    type="button"
-                    ref={infoButtonRef}
-                    className="infoButton"
-                    aria-label="Explication des deux totaux d'écrans neufs"
-                    aria-expanded={screenTotalsInfoOpen}
-                    onClick={() => setScreenTotalsInfoOpen((open) => !open)}
-                  >
-                    i
-                  </button>
-                </span>
-                {screenTotalsInfoOpen ? (
-                  <span
-                    className="infoTooltip"
-                    role="note"
-                    ref={infoTooltipRef}
-                    style={
-                      infoTooltipStyle
-                        ? { top: infoTooltipStyle.top, left: infoTooltipStyle.left, visibility: "visible" }
-                        : { top: 0, left: 0, visibility: "hidden" }
-                    }
-                  >
-                    Le premier total suppose que les écrans usagés dépareillés d'une agence peuvent être appairés
-                    avec ceux d'une autre.
-                    <br />
-                    Le deuxième calcule chaque agence indépendamment, pour le cas où vous n'apportez pas d'écrans
-                    d'une agence à l'autre.
-                    <br />
-                    <b>Les écrans autres que la marque IIYAMA ne sonts pas comptés pour la mutualisation, 
-                      et sont considérés comme nécéssitant deux écrans neufs pour chaque écran usagé récupéré.
-                    </b>
-                    <br />
-                    Les agences marquées comme visitées ne sont plus comptées dans ces totaux.
-                    <br />
-                    Certains écrans connus comme étant en stock (non installés) sont exclus des écrans neufs à
-                    préparer. S'ils peuvent former une paire avec un écran usagé dépareillé d'une autre agence (ou
-                    entre eux), ils ne comptent plus non plus comme surplus — même s'ils restent à récupérer sur
-                    place.
-                    <br />
-                    Les écrans connus comme étant HS (hors service) ne comptent jamais comme surplus ni ne peuvent
-                    former de paire : ils apparaissent toujours intégralement dans la liste "à récupérer",
-                    séparément du surplus. Par défaut ils sont aussi exclus des écrans neufs à préparer — mais un
-                    écran HS peut être marqué individuellement (dans lib/screen-math.ts) comme "à remplacer" : il
-                    reste exclu du surplus et de la mutualisation comme n'importe quel écran HS, mais ajoute alors sa
-                    propre paire d'écrans neufs au total, comme n'importe quel écran usagé non redéployable.
-                  </span>
-                ) : null}
-              </p>
-
-            ) : null}
-            {hqStockScreens !== undefined ? (
-              <p className="hqStockRow">
-                <span className="hqStockText">
-                  {usefulHqStock.length > 0 ? (
+      {/* Always show the tally section if there's data to show in either mode */}
+{screenTally.length > 0 ? (
+    // Selecting an agency (whether visited or marked to revisit) never
+    // changes what this panel shows — it's always the normal full tally.
+    <div className={`topIslandLeft${mobileTallyOpen ? " sheetOpen" : ""}`}>
+      <button
+        type="button"
+        className="sheetHandle"
+        aria-label={mobileTallyOpen ? "Réduire le récapitulatif des écrans" : "Afficher le récapitulatif des écrans"}
+        aria-expanded={mobileTallyOpen}
+        onClick={() => setMobileTallyOpen((open) => !open)}
+      >
+        <span className="sheetHandleBar" aria-hidden="true"><span></span><span></span><span></span></span>
+        <span className="sheetHandleLabel">
+          Écrans{totalNewScreens > 0 ? ` — ${totalNewScreens} neuf${totalNewScreens > 1 ? "s" : ""}` : ""}
+        </span>
+      </button>
+      <section className="resultsCard" aria-live="polite">
+        <h2>Écrans pour l'ensemble du road trip</h2>
+        <ul className="screenTallyList">
+          {screenTally
+            .filter((item) => item.count > 0 || item.hsNeedingReplacementCount > 0)
+            .map((item) => {
+              const newNeeded =
+                newScreensNeededForCount(item.count, item.brand) +
+                newScreensNeededForHs(item.hsNeedingReplacementCount);
+              return (
+                <li key={`${item.brand}-${item.model}`}>
+                  {item.brand} {item.model}
+                  {item.count > 1 ? ` ×${item.count}` : ""}
+                  {newNeeded > 0 ? (
                     <>
-                      Écran{usefulHqStock.length > 1 ? "s" : ""} en stock au siège à apporter (complète
-                      {usefulHqStock.length > 1 ? "nt" : ""} une paire sur ce trajet) :{" "}
-                      {usefulHqStock.map((screen, index) => (
-                        <span key={`${screen.brand}-${screen.model}`}>
-                          <strong>
-                            {screen.brand} {screen.model}
-                          </strong>
-                          {index < usefulHqStock.length - 1 ? ", " : ""}
-                        </span>
-                      ))}
                       {" — "}
-                      <strong>{hqStockNewScreensSavings}</strong> écran{hqStockNewScreensSavings > 1 ? "s" : ""} neuf
-                      {hqStockNewScreensSavings > 1 ? "s" : ""} économisé{hqStockNewScreensSavings > 1 ? "s" : ""}.
+                      <strong>{newNeeded}</strong> écran{newNeeded > 1 ? "s" : ""} neuf
+                      {newNeeded > 1 ? "s" : ""} à préparer
                     </>
-                  ) : hqStockScreens.length > 0 ? (
-                    "Des écrans sont en stock au siège, mais aucun ne complète de paire sur ce trajet pour le moment."
-                  ) : (
-                    "Aucun écran en stock au siège pour le moment."
-                  )}
-                </span>
-              </p>
+                  ) : null}
+                </li>
+              );
+            })}
+        </ul>
+        {totalNewScreens > 0 ? (
+          <p>
+            Total d'écrans neufs à préparer : <strong>{totalNewScreens}</strong>
+          </p>
+        ) : null}
+        {totalNewScreensNoPooling > 0 ? (
+          <p className="tallyInfoRow">
+            Total sans mutualisation entre agences :{" "}
+            <span className="tallyValueWithInfo">
+              <strong>{totalNewScreensNoPooling}</strong>
+              <button
+                type="button"
+                ref={infoButtonRef}
+                className="infoButton"
+                aria-label="Explication des deux totaux d'écrans neufs"
+                aria-expanded={screenTotalsInfoOpen}
+                onClick={() => setScreenTotalsInfoOpen((open) => !open)}
+              >
+                i
+              </button>
+            </span>
+            {screenTotalsInfoOpen ? (
+              <span
+                className="infoTooltip"
+                role="note"
+                ref={infoTooltipRef}
+                style={
+                  infoTooltipStyle
+                    ? { top: infoTooltipStyle.top, left: infoTooltipStyle.left, visibility: "visible" }
+                    : { top: 0, left: 0, visibility: "hidden" }
+                }
+              >
+                Le premier total suppose que les écrans usagés dépareillés d'une agence peuvent être appairés
+                avec ceux d'une autre.
+                <br />
+                Le deuxième calcule chaque agence indépendamment, pour le cas où vous n'apportez pas d'écrans
+                d'une agence à l'autre.
+                <br />
+                <b>Les écrans autres que la marque IIYAMA ne sonts pas comptés pour la mutualisation,
+                  et sont considérés comme nécéssitant deux écrans neufs pour chaque écran usagé récupéré.
+                </b>
+                <br />
+                Les agences marquées comme visitées ne sont plus comptées dans ces totaux.
+                <br />
+                Certains écrans connus comme étant en stock (non installés) sont exclus des écrans neufs à
+                préparer. S'ils peuvent former une paire avec un écran usagé dépareillé d'une autre agence (ou
+                entre eux), ils ne comptent plus non plus comme surplus — même s'ils restent à récupérer sur
+                place.
+                <br />
+                Les écrans connus comme étant HS (hors service) ne comptent jamais comme surplus ni ne peuvent
+                former de paire : ils apparaissent toujours intégralement dans la liste "à récupérer",
+                séparément du surplus. Par défaut ils sont aussi exclus des écrans neufs à préparer — mais un
+                écran HS peut être marqué individuellement (dans lib/screen-math.ts) comme "à remplacer" : il
+                reste exclu du surplus et de la mutualisation comme n'importe quel écran HS, mais ajoute alors sa
+                propre paire d'écrans neufs au total, comme n'importe quel écran usagé non redéployable.
+              </span>
             ) : null}
-            {agencyCommentsTally.length > 0 ? (
-              <>
-                <h3>Informations complémentaires</h3>
-                <ul className="screenTallyList agencyCommentsList">
-                  {agencyCommentsTally.map((agency) => (
-                    <li key={agency.id}>
-                      <strong>{agency.name}</strong>
-                      {" — "}
-                      {agency.comment}
-                    </li>
-                  ))}
-                </ul>
-              </>
-            ) : null}
-            {agencyNewScreensTally.length > 0 ? (
-              <>
-                <h3>Par agence</h3>
-                <ul className="screenTallyList">
-                  {agencyNewScreensTally.map((agency) => (
-                    <li key={agency.id}>
-                      {agency.name}
-                      {" — "}
-                      {agency.newScreens > 0 ? (
-                        <>
-                          <strong>{agency.newScreens}</strong> écran{agency.newScreens > 1 ? "s" : ""} neuf
-                          {agency.newScreens > 1 ? "s" : ""} nécessaire{agency.newScreens > 1 ? "s" : ""}
-                        </>
-                      ) : (
-                        "aucun écran neuf nécessaire"
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </>
-            ) : null}
-            {leftoverScreensTally.length > 0 ? (
-              <>
-                <h3>Écrans à récupérer par modèle</h3>
-                <ul className="screenTallyList">
-                  {leftoverScreensTally.map((item) => (
-                    <li key={`${item.brand}-${item.model}-leftover`}>
-                      {item.brand} {item.model}
-                      {item.leftover > 0 ? (
-                        <>
-                          {" — "}
-                          <strong>{item.leftover}</strong> écran{item.leftover > 1 ? "s" : ""} en surplus
-                        </>
-                      ) : null}
-                      {item.hsCount > 0 ? (
-                        <>
-                          {item.leftover > 0 ? " · " : " — "}
-                          <strong>{item.hsCount}</strong> <span className="hsBadge">HS</span>
-                          {item.hsNeedingReplacementCount > 0 ? (
-                            <span className="hsBadge hsBadgeReplace">
-                              {item.hsNeedingReplacementCount === item.hsCount
-                                ? "à remplacer"
-                                : `${item.hsNeedingReplacementCount} à remplacer`}
-                            </span>
-                          ) : null}
-                        </>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
-              </>
-            ) : null}
-          </section>
-        </div>
-      ) : null}
+          </p>
 
+        ) : null}
+        {hqStockScreens !== undefined ? (
+          <p className="hqStockRow">
+            <span className="hqStockText">
+              {usefulHqStock.length > 0 ? (
+                <>
+                  Écran{usefulHqStock.length > 1 ? "s" : ""} en stock au siège à apporter (complète
+                  {usefulHqStock.length > 1 ? "nt" : ""} une paire sur ce trajet) :{" "}
+                  {usefulHqStock.map((screen, index) => (
+                    <span key={`${screen.brand}-${screen.model}`}>
+                      <strong>
+                        {screen.brand} {screen.model}
+                      </strong>
+                      {index < usefulHqStock.length - 1 ? ", " : ""}
+                    </span>
+                  ))}
+                  {" — "}
+                  <strong>{hqStockNewScreensSavings}</strong> écran{hqStockNewScreensSavings > 1 ? "s" : ""} neuf
+                  {hqStockNewScreensSavings > 1 ? "s" : ""} économisé{hqStockNewScreensSavings > 1 ? "s" : ""}.
+                </>
+              ) : hqStockScreens.length > 0 ? (
+                "Des écrans sont en stock au siège, mais aucun ne complète de paire sur ce trajet pour le moment."
+              ) : (
+                "Aucun écran en stock au siège pour le moment."
+              )}
+            </span>
+          </p>
+        ) : null}
+        {agencyCommentsTally.length > 0 ? (
+          <>
+            <h3>Informations complémentaires</h3>
+            <ul className="screenTallyList agencyCommentsList">
+              {agencyCommentsTally.map((agency) => (
+                <li key={agency.id}>
+                  <strong>{agency.name}</strong>
+                  {" — "}
+                  {agency.comment}
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
+        {agencyNewScreensTally.length > 0 ? (
+          <>
+            <h3>Par agence</h3>
+            <ul className="screenTallyList">
+              {agencyNewScreensTally.map((agency) => (
+                <li key={agency.id}>
+                  {agency.name}
+                  {" — "}
+                  {agency.newScreens > 0 ? (
+                    <>
+                      <strong>{agency.newScreens}</strong> écran{agency.newScreens > 1 ? "s" : ""} neuf
+                      {agency.newScreens > 1 ? "s" : ""} nécessaire{agency.newScreens > 1 ? "s" : ""}
+                    </>
+                  ) : (
+                    "aucun écran neuf nécessaire"
+                  )}
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
+        {leftoverScreensTally.length > 0 ? (
+          <>
+            <h3>Écrans à récupérer par modèle</h3>
+            <ul className="screenTallyList">
+              {leftoverScreensTally.map((item) => (
+                <li key={`${item.brand}-${item.model}-leftover`}>
+                  {item.brand} {item.model}
+                  {item.leftover > 0 ? (
+                    <>
+                      {" — "}
+                      <strong>{item.leftover}</strong> écran{item.leftover > 1 ? "s" : ""} en surplus
+                    </>
+                  ) : null}
+                  {item.hsCount > 0 ? (
+                    <>
+                      {item.leftover > 0 ? " · " : " — "}
+                      <strong>{item.hsCount}</strong> <span className="hsBadge">HS</span>
+                      {item.hsNeedingReplacementCount > 0 ? (
+                        <span className="hsBadge hsBadgeReplace">
+                          {item.hsNeedingReplacementCount === item.hsCount
+                            ? "à remplacer"
+                            : `${item.hsNeedingReplacementCount} à remplacer`}
+                        </span>
+                      ) : null}
+                    </>
+                  ) : null}
+                </li>
+                    ))}
+                  </ul>
+                </>
+              ) : null}
+            </section>
+          </div>
+      ) : null}
       <div className={`topIsland${mobilePlannerOpen ? " sheetOpen" : ""}`}>
         <button
           type="button"

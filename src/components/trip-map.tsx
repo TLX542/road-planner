@@ -1,6 +1,6 @@
-"use client";
+'use client';
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef } from 'react';
 
 import {
   newScreensNeededForCount,
@@ -9,7 +9,7 @@ import {
   withoutKnownStock,
   newScreensNeededForHs,
   totalNewScreensNeededForHs,
-} from "@/lib/screen-math";
+} from '@/lib/screen-math';
 
 type Coordinate = { lat: number; lon: number };
 
@@ -37,9 +37,11 @@ export type AgencyMarker = {
   // Free-text note for this agency (gate codes, contact names, anything
   // worth remembering). Empty string/undefined means "no comment yet".
   comment?: string;
+  // State: 0 = unvisited, 1 = visited, 2 = orange (needs return)
+  state?: number;
 };
 
-export type AgencyClickMode = "visited" | "waypoint" | "comment" | "edit";
+export type AgencyClickMode = 'visited' | 'waypoint' | 'comment' | 'edit';
 
 type TripMapProps = {
   routes: MapRoute[];
@@ -76,12 +78,12 @@ type TripMapProps = {
 // by name rather than a hardcoded id since we don't control how ids are
 // generated from the source spreadsheet; accents/case are normalized away
 // so "Épinal", "epinal", "ÉPINAL", etc. all match.
-function isHeadquarters(agency: Pick<AgencyMarker, "name">): boolean {
+function isHeadquarters(agency: Pick<AgencyMarker, 'name'>): boolean {
   const normalized = agency.name
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
     .toLowerCase();
-  return normalized.includes("epinal");
+  return normalized.includes('epinal');
 }
 
 // Inline house glyph for the headquarters marker. Uses currentColor so it
@@ -103,18 +105,18 @@ function truncateForTooltip(value: string, maxLength = 140): string {
 // names can never break out of the markup they're rendered into.
 function escapeHtml(value: string): string {
   return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+    .replace(/&/g, '&')
+    .replace(/</g, '<')
+    .replace(/>/g, '>')
+    .replace(/"/g, '"')
+    .replace(/'/g, "'");
 }
 
 function buildAgencyTooltipHtml(agency: AgencyMarker, mode: AgencyClickMode, isSelected: boolean): string {
   const screensHtml = agency.screens
     .map((screen) => {
       const label = `${escapeHtml(screen.brand)} ${escapeHtml(screen.model)}`;
-      const suffix = screen.count > 1 ? ` &times;${screen.count}` : "";
+      const suffix = screen.count > 1 ? ` &times;${screen.count}` : '';
       const { installedCount, stockCount, hsCount, hsNeedingReplacementCount } = splitInstalledAndStockCount(
         agency.name,
         screen,
@@ -125,11 +127,11 @@ function buildAgencyTooltipHtml(agency: AgencyMarker, mode: AgencyClickMode, isS
       // page.tsx, so the tooltip's per-line figure doesn't undercount.
       const newNeeded =
         newScreensNeededForCount(installedCount, screen.brand) + newScreensNeededForHs(hsNeedingReplacementCount);
-      const newNeededHtml = newNeeded > 0 ? ` <span class="agencyTooltipNew">+${newNeeded} neuf${newNeeded > 1 ? "s" : ""}</span>` : "";
+      const newNeededHtml = newNeeded > 0 ? ` <span class="agencyTooltipNew">+${newNeeded} neuf${newNeeded > 1 ? 's' : ''}</span>` : '';
       // Known unused stock (see lib/screen-math.ts) never needs a new
       // screen, but it's still worth flagging on the marker so it's clear
       // why this unit isn't contributing to the "+N neuf" figure above.
-      const stockHtml = stockCount > 0 ? ` <span class="agencyTooltipStock">${stockCount} en stock</span>` : "";
+      const stockHtml = stockCount > 0 ? ` <span class="agencyTooltipStock">${stockCount} en stock</span>` : '';
       // Known HS/broken units get their own distinct (danger-colored) badge
       // — unlike stock, they're never a candidate for pairing/redeployment,
       // just a straightforward "pick this up" flag. Units flagged
@@ -140,42 +142,45 @@ function buildAgencyTooltipHtml(agency: AgencyMarker, mode: AgencyClickMode, isS
           ? ` <span class="agencyTooltipHs">${hsCount} HS</span>${
               hsNeedingReplacementCount > 0
                 ? ` <span class="agencyTooltipHs agencyTooltipHsReplace">${
-                    hsNeedingReplacementCount === hsCount ? "à remplacer" : `${hsNeedingReplacementCount} à remplacer`
+                    hsNeedingReplacementCount === hsCount ? 'à remplacer' : `${hsNeedingReplacementCount} à remplacer`
                   }</span>`
-                : ""
+                : ''
             }`
-          : "";
+          : '';
       return `<li>${label}${suffix}${newNeededHtml}${stockHtml}${hsHtml}</li>`;
     })
-    .join("");
+    .join('');
 
-  const statusHtml = agency.visited
-    ? `<span class="agencyTooltipStatus visited">&#10003; Visitée</span>`
-    : `<span class="agencyTooltipStatus">Non visitée</span>`;
+  const statusHtml =
+    agency.state === 2
+      ? `<span class="agencyTooltipStatus orange">⚠️ À retourner</span>`
+      : agency.visited
+        ? `<span class="agencyTooltipStatus visited">&#10003; Visitée</span>`
+        : `<span class="agencyTooltipStatus">Non visitée</span>`;
 
   const commentHtml = agency.comment?.trim()
     ? `<span class="agencyTooltipComment">💬 ${escapeHtml(truncateForTooltip(agency.comment))}</span>`
-    : "";
+    : '';
 
   const hintText =
-    mode === "waypoint"
-      ? "Cliquez sur le marqueur pour l'ajouter comme prochaine étape"
-      : mode === "comment"
+    mode === 'waypoint'
+      ? 'Cliquez sur le marqueur pour l\'ajouter comme prochaine étape'
+      : mode === 'comment'
         ? agency.comment?.trim()
-          ? "Cliquez sur le marqueur pour modifier le commentaire"
-          : "Cliquez sur le marqueur pour ajouter un commentaire"
-        : mode === "edit"
-          ? "Cliquez sur le marqueur pour modifier cette agence"
-          : "Cliquez sur le marqueur pour basculer visité";
+          ? 'Cliquez sur le marqueur pour modifier le commentaire'
+          : 'Cliquez sur le marqueur pour ajouter un commentaire'
+        : mode === 'edit'
+          ? 'Cliquez sur le marqueur pour modifier cette agence'
+          : 'Cliquez sur le marqueur pour basculer visité';
 
   const totalNew =
     totalNewScreensNeeded(withoutKnownStock(agency.name, agency.screens)) +
     totalNewScreensNeededForHs(agency.name, agency.screens);
   const totalNewHtml =
-    totalNew > 0 ? `<span class="agencyTooltipNewTotal">${totalNew} écran${totalNew > 1 ? "s" : ""} neuf${totalNew > 1 ? "s" : ""} nécessaire${totalNew > 1 ? "s" : ""}</span>` : "";
+    totalNew > 0 ? `<span class="agencyTooltipNewTotal">${totalNew} écran${totalNew > 1 ? 's' : ''} neuf${totalNew > 1 ? 's' : ''} nécessaire${totalNew > 1 ? 's' : ''}</span>` : '';
 
-  const selectedHtml = isSelected ? `<span class="agencyTooltipNewTotal">📍 Sur l'itinéraire</span>` : "";
-  const hqHtml = isHeadquarters(agency) ? `<span class="agencyTooltipHq">🏠 Siège</span>` : "";
+  const selectedHtml = isSelected ? `<span class="agencyTooltipNewTotal">📍 Sur l'itinéraire</span>` : '';
+  const hqHtml = isHeadquarters(agency) ? `<span class="agencyTooltipHq">🏠 Siège</span>` : '';
 
   return `
     <div class="agencyTooltip">
@@ -197,44 +202,48 @@ function buildAgencyTooltipHtml(agency: AgencyMarker, mode: AgencyClickMode, isS
 // effect below for no reason.
 const EMPTY_SELECTION: Set<string> = new Set();
 
-type AgencyStatus = "selected" | "visited" | "unvisited";
-
 // grayscale -> sepia -> hue-rotate is the classic "duotone" trick: it maps
 // the whole photo onto one hue instead of leaving skin tones/backgrounds
 // their original color, so each icon still reads at a glance as
 // blue/green/purple the same way the plain dot markers do.
 const EASTER_EGG_FILTERS: Record<AgencyStatus, string> = {
-  selected: "grayscale(1) brightness(0.95) sepia(1) hue-rotate(178deg) saturate(6)",
-  visited: "grayscale(1) brightness(1.05) sepia(1) hue-rotate(68deg) saturate(4.5)",
-  unvisited: "grayscale(1) brightness(0.92) sepia(1) hue-rotate(222deg) saturate(5)",
+  selected: 'grayscale(1) brightness(0.95) sepia(1) hue-rotate(178deg) saturate(6)',
+  visited: 'grayscale(1) brightness(1.05) sepia(1) hue-rotate(68deg) saturate(4.5)',
+  orange: 'grayscale(1) brightness(1.05) sepia(1) hue-rotate(45deg) saturate(5)', // orange hue
+  unvisited: 'grayscale(1) brightness(0.92) sepia(1) hue-rotate(222deg) saturate(5)',
 };
 
 const EASTER_EGG_RING: Record<AgencyStatus, string> = {
-  selected: "#1d4ed8",
-  visited: "#16a34a",
-  unvisited: "#7c3aed",
+  selected: '#1d4ed8',
+  visited: '#16a34a',
+  orange: '#f59e0b', // orange
+  unvisited: '#7c3aed',
 };
 
 function agencyStatus(agency: AgencyMarker, isSelected: boolean): AgencyStatus {
-  return isSelected ? "selected" : agency.visited ? "visited" : "unvisited";
+  if (isSelected) return 'selected';
+  if (agency.state === 2) return 'orange';
+  return agency.visited ? 'visited' : 'unvisited';
 }
+
+type AgencyStatus = 'selected' | 'visited' | 'unvisited' | 'orange';
 
 export function TripMap({
   routes,
   activeStops,
   agencyMarkers = [],
   selectedAgencyIds = EMPTY_SELECTION,
-  agencyClickMode = "visited",
+  agencyClickMode = 'visited',
   onAgencyClick,
   easterEggImages = null,
   justCalculated = false,
   onJustCalculated,
 }: TripMapProps) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<import("leaflet").Map | null>(null);
-  const routeLayerGroupRef = useRef<import("leaflet").LayerGroup | null>(null);
-  const stopLayerRef = useRef<import("leaflet").LayerGroup | null>(null);
-  const agencyLayerRef = useRef<import("leaflet").LayerGroup | null>(null);
+  const mapRef = useRef<import('leaflet').Map | null>(null);
+  const routeLayerGroupRef = useRef<import('leaflet').LayerGroup | null>(null);
+  const stopLayerRef = useRef<import('leaflet').LayerGroup | null>(null);
+  const agencyLayerRef = useRef<import('leaflet').LayerGroup | null>(null);
   // The click handler closes over onAgencyClick; keeping the latest
   // callback in a ref means the agency-marker effect below doesn't need to
   // depend on it (and therefore doesn't need to redraw markers just because
@@ -245,7 +254,7 @@ export function TripMap({
   // here so it stays put across re-renders instead of re-rolling (or worse,
   // correlating with however agency ids happen to be generated) every
   // redraw.
-  const easterEggAssignmentsRef = useRef<Map<string, "marc" | "nicolas" | "tao">>(new Map());
+  const easterEggAssignmentsRef = useRef<Map<string, 'marc' | 'nicolas' | 'tao'>>(new Map());
   // Counts clicks on the headquarters (Épinal) marker specifically. Lives
   // outside the marker-render effect (which reruns and rebuilds every
   // marker whenever agencyMarkers/agencyClickMode/selectedAgencyIds
@@ -265,7 +274,7 @@ export function TripMap({
         return;
       }
 
-      const L = await import("leaflet");
+      const L = await import('leaflet');
 
       if (!isMounted || !mapContainerRef.current) {
         return;
@@ -277,8 +286,8 @@ export function TripMap({
         zoomControl: false,
       });
 
-      const roadLayer = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        attribution: "&copy; OpenStreetMap contributors",
+      const roadLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap contributors',
       });
 
       roadLayer.addTo(map);
@@ -310,7 +319,7 @@ export function TripMap({
         return;
       }
 
-      const L = await import("leaflet");
+      const L = await import('leaflet');
       const agencyLayer = agencyLayerRef.current;
       agencyLayer.clearLayers();
 
@@ -324,8 +333,8 @@ export function TripMap({
         if (isHeadquarters(agency)) {
           const hasComment = Boolean(agency.comment?.trim());
           const hqIcon = L.divIcon({
-            className: "agencyHqIconWrapper",
-            html: `<div class="agencyHqMarker${isSelected ? " selected" : ""}${hasComment ? " hasComment" : ""}">${HOUSE_ICON_SVG}</div>`,
+            className: 'agencyHqIconWrapper',
+            html: `<div class="agencyHqMarker${isSelected ? ' selected' : ''}${hasComment ? ' hasComment' : ''}">${HOUSE_ICON_SVG}</div>`,
             iconSize: [30, 30],
             iconAnchor: [15, 26],
             tooltipAnchor: [0, -22],
@@ -334,13 +343,13 @@ export function TripMap({
           const hqMarker = L.marker([agency.lat, agency.lon], { icon: hqIcon });
 
           hqMarker.bindTooltip(buildAgencyTooltipHtml(agency, agencyClickMode, isSelected), {
-            direction: "top",
+            direction: 'top',
             sticky: true,
             opacity: 1,
-            className: "agencyTooltipWrapper",
+            className: 'agencyTooltipWrapper',
           });
 
-          hqMarker.on("click", () => {
+          hqMarker.on('click', () => {
             onAgencyClickRef.current?.(agency);
 
             // Easter egg: the 10th click on the Épinal HQ marker redirects
@@ -349,8 +358,7 @@ export function TripMap({
             hqClickCountRef.current += 1;
             if (hqClickCountRef.current >= 10) {
               hqClickCountRef.current = 0;
-              window.location.href =
-                "https://le-capri.com/";
+              window.location.href = 'https://le-capri.com/';
             }
           });
 
@@ -358,33 +366,46 @@ export function TripMap({
           return;
         }
 
-        const style = isSelected
-          ? {
-              // Selected (currently used as a stop somewhere in the trip) —
-              // stands out from both the visited-green and
-              // not-visited-purple defaults, and reverts automatically once
-              // it's no longer a stop.
-              radius: 9,
-              color: "#1d4ed8",
-              weight: 3,
-              fillColor: "#3b82f6",
-              fillOpacity: 0.95,
-            }
-          : agency.visited
-            ? {
-                radius: 7,
-                color: "#16a34a",
-                weight: 2,
-                fillColor: "#4ade80",
-                fillOpacity: 0.9,
-              }
-            : {
-                radius: 7,
-                color: "#7c3aed",
-                weight: 2,
-                fillColor: "#a78bfa",
-                fillOpacity: 0.85,
-              };
+        const status = agencyStatus(agency, isSelected);
+        let style: any;
+        if (isSelected) {
+          style = {
+            // Selected (currently used as a stop somewhere in the trip) —
+            // stands out from both the visited-green and
+            // not-visited-purple defaults, and reverts automatically once
+            // it's no longer a stop.
+            radius: 9,
+            color: '#1d4ed8',
+            weight: 3,
+            fillColor: '#3b82f6',
+            fillOpacity: 0.95,
+          };
+        } else if (agency.state === 2) {
+          // Orange / needs return
+          style = {
+            radius: 7,
+            color: '#f59e0b',
+            weight: 2,
+            fillColor: '#fbbf24',
+            fillOpacity: 0.9,
+          };
+        } else if (agency.visited) {
+          style = {
+            radius: 7,
+            color: '#16a34a',
+            weight: 2,
+            fillColor: '#4ade80',
+            fillOpacity: 0.9,
+          };
+        } else {
+          style = {
+            radius: 7,
+            color: '#7c3aed',
+            weight: 2,
+            fillColor: '#a78bfa',
+            fillOpacity: 0.85,
+          };
+        }
 
         // A dashed ring is layered on top of (not instead of) the
         // visited/selected color above — the two states are independent,
@@ -392,22 +413,21 @@ export function TripMap({
         const hasComment = Boolean(agency.comment?.trim());
 
         if (easterEggImages) {
-          const status = agencyStatus(agency, isSelected);
           const size = isSelected ? 34 : 28;
 
           let assignment = easterEggAssignmentsRef.current.get(agency.id);
           if (!assignment) {
             const roll = Math.random();
-            assignment = roll < 1 / 3 ? "marc" : roll < 2 / 3 ? "nicolas" : "tao";
+            assignment = roll < 1 / 3 ? 'marc' : roll < 2 / 3 ? 'nicolas' : 'tao';
             easterEggAssignmentsRef.current.set(agency.id, assignment);
           }
           const src = easterEggImages[assignment];
           const eggIcon = L.divIcon({
-            className: "agencyEasterEggIconWrapper",
+            className: 'agencyEasterEggIconWrapper',
             html: `<img class="agencyEasterEggIcon" src="${src}" style="width:${size}px;height:${size}px;border-radius:50%;object-fit:cover;display:block;filter:${
               EASTER_EGG_FILTERS[status]
             };border:3px solid ${EASTER_EGG_RING[status]};box-shadow:0 2px 6px rgba(0,0,0,0.35);${
-              hasComment ? "outline:2px dashed #ffffff;outline-offset:2px;" : ""
+              hasComment ? 'outline:2px dashed #ffffff;outline-offset:2px;' : ''
             }" alt="" />`,
             iconSize: [size, size],
             iconAnchor: [size / 2, size / 2],
@@ -417,13 +437,13 @@ export function TripMap({
           const eggMarker = L.marker([agency.lat, agency.lon], { icon: eggIcon });
 
           eggMarker.bindTooltip(buildAgencyTooltipHtml(agency, agencyClickMode, isSelected), {
-            direction: "top",
+            direction: 'top',
             sticky: true,
             opacity: 1,
-            className: "agencyTooltipWrapper",
+            className: 'agencyTooltipWrapper',
           });
 
-          eggMarker.on("click", () => {
+          eggMarker.on('click', () => {
             onAgencyClickRef.current?.(agency);
           });
 
@@ -433,17 +453,17 @@ export function TripMap({
 
         const marker = L.circleMarker([agency.lat, agency.lon], {
           ...style,
-          dashArray: hasComment ? "3,3" : undefined,
+          dashArray: hasComment ? '3,3' : undefined,
         });
 
         marker.bindTooltip(buildAgencyTooltipHtml(agency, agencyClickMode, isSelected), {
-          direction: "top",
+          direction: 'top',
           sticky: true,
           opacity: 1,
-          className: "agencyTooltipWrapper",
+          className: 'agencyTooltipWrapper',
         });
 
-        marker.on("click", () => {
+        marker.on('click', () => {
           onAgencyClickRef.current?.(agency);
         });
 
@@ -461,7 +481,7 @@ export function TripMap({
     }
 
     (async () => {
-      const L = await import("leaflet");
+      const L = await import('leaflet');
       const map = mapRef.current;
       if (!map) return;
 
@@ -498,7 +518,7 @@ export function TripMap({
         return;
       }
 
-      const L = await import("leaflet");
+      const L = await import('leaflet');
       const map = mapRef.current;
       const routeLayerGroup = routeLayerGroupRef.current;
       const stopLayer = stopLayerRef.current;
@@ -531,8 +551,8 @@ export function TripMap({
       activeStops.forEach((stop, index) => {
         L.circleMarker([stop.lat, stop.lon], {
           radius: 6,
-          color: index === 0 ? "#16a34a" : index === activeStops.length - 1 ? "#dc2626" : "#1f2937",
-          fillColor: "#ffffff",
+          color: index === 0 ? '#16a34a' : index === activeStops.length - 1 ? '#dc2626' : '#1f2937',
+          fillColor: '#ffffff',
           fillOpacity: 0.9,
           weight: 3,
         }).addTo(stopLayer);

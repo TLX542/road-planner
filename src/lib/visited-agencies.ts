@@ -6,6 +6,7 @@ const VISITED_SET_KEY = "agencies:visited";
 // comment text) on the same Redis instance as the visited set above — one
 // small piece of shared state doesn't warrant a second store.
 const COMMENTS_HASH_KEY = "agencies:comments";
+const STATE_HASH_KEY = "agencies:state"; // 0=unvisited, 1=visited, 2=orange (needs return)
 
 // @vercel/kv is deprecated — Vercel KV moved to Upstash Redis under Vercel
 // Integrations. `Redis.fromEnv()` reads whichever REST URL/token env vars
@@ -16,23 +17,52 @@ const COMMENTS_HASH_KEY = "agencies:comments";
 const redis = Redis.fromEnv();
 
 /**
- * Which agencies have been marked "visited". Backed by Redis so the state
- * is shared and permanent for everyone who loads the site — not just the
- * browser that clicked it. A plain filesystem write wouldn't survive here:
- * Vercel's serverless functions get a fresh, read-only-ish filesystem per
- * invocation (see the comment in app/api/agencies/route.ts).
+ * Get the state for all agencies as a map of agencyId => state number.
+ * State meanings:
+ *   0 = unvisited (default)
+ *   1 = visited
+ *   2 = orange / needs return
  */
-export async function getVisitedAgencyIds(): Promise<Set<string>> {
-  const ids = await redis.smembers(VISITED_SET_KEY);
-  return new Set(ids);
+export async function getAgencyStates(): Promise<Map<string, number>> {
+  const states = await redis.hgetall<Record<string, string>>(STATE_HASH_KEY);
+  const map = new Map<string, number>();
+  for (const [id, val] of Object.entries(states ?? {})) {
+    map.set(id, parseInt(val, 10));
+  }
+  return map;
 }
 
-export async function setAgencyVisited(agencyId: string, visited: boolean): Promise<void> {
-  if (visited) {
-    await redis.sadd(VISITED_SET_KEY, agencyId);
-  } else {
-    await redis.srem(VISITED_SET_KEY, agencyId);
+/**
+ * Set the state for a single agency.
+ * @param state 0=unvisited, 1=visited, 2=orange
+ */
+export async function setAgencyState(agencyId: string, state: number): Promise<void> {
+  if (state < 0 || state > 2) {
+    throw new Error(`Invalid agency state: ${state}`);
   }
+  await redis.hset(STATE_HASH_KEY, { [agencyId]: state.toString() });
+}
+
+/**
+ * Backward-compatible helper: get agency IDs that are in the visited state (state===1).
+ */
+export async function getVisitedAgencyIds(): Promise<Set<string>> {
+  const states = await getAgencyStates();
+  const visited = new Set<string>();
+  for (const [id, state] of states) {
+    if (state === 1) {
+      visited.add(id);
+    }
+  }
+  return visited;
+}
+
+/**
+ * Backward-compatible helper: set visited boolean (true => state 1, false => state 0).
+ * @deprecated Use setAgencyState instead.
+ */
+export async function setAgencyVisited(agencyId: string, visited: boolean): Promise<void> {
+  await setAgencyState(agencyId, visited ? 1 : 0);
 }
 
 /**
