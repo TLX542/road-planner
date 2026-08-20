@@ -1,11 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { AddressAutocomplete } from "@/components/address-autocomplete";
+import { AgencyCommentModal } from "@/components/agency-comment-modal";
+import { AgencyEditorModal } from "@/components/agency-editor-modal";
+import { HqStockModal } from "@/components/hq-stock-modal";
+import { ScreenTallyPanel } from "@/components/screen-tally-panel";
 import { TripMap, type AgencyClickMode, type AgencyMarker } from "@/components/trip-map";
 import {
-  newScreensNeededForCount,
   combinedLeftoverForModelWithHqStock,
   totalNewScreensNeeded,
   splitInstalledAndStockCount,
@@ -15,134 +18,24 @@ import {
   usefulHqStockScreens,
   totalNewScreensSavingsFromHqStock,
 } from "@/lib/screen-math";
-
-type TripLeg = {
-  from: string;
-  to: string;
-  distanceMeters: number;
-  durationSeconds: number;
-  geometry: Coordinate[];
-};
-
-type Coordinate = { lat: number; lon: number };
-
-type GeocodedStop = {
-  displayName: string;
-  coordinate: Coordinate;
-};
-
-type TripResponse = {
-  stops: GeocodedStop[];
-  legs: TripLeg[];
-  totals: {
-    distanceMeters: number;
-    durationSeconds: number;
-  };
-  routeGeometry: Coordinate[];
-};
-
-type TripState = {
-  stops: string[];
-  // Parallel array to `stops` — holds the agency id for any stop that was
-  // inserted by clicking an agency marker (in "waypoint" mode), or null for
-  // a plain typed/autocompleted address. Kept in lockstep with every
-  // operation that touches `stops` (add/remove/move/edit) so the screen
-  // tally below always reflects exactly the agencies currently in the
-  // itinerary — no more, no less.
-  stopAgencyIds: (string | null)[];
-  result: TripResponse | null;
-  // true only while an explicit, user-triggered calculation is in flight
-  loading: boolean;
-  // true while a silent, background auto-recalculation is in flight
-  updating: boolean;
-  error: string;
-};
-
-type Theme = "light" | "dark";
-
-function createTrip(stops: string[] = ["", ""]): TripState {
-  return {
-    stops,
-    stopAgencyIds: stops.map(() => null),
-    result: null,
-    loading: false,
-    updating: false,
-    error: "",
-  };
-}
-
-function formatDistance(distanceMeters: number): string {
-  return `${(distanceMeters / 1000).toFixed(1)} km`;
-}
-
-function formatDuration(durationSeconds: number): string {
-  const totalMinutes = Math.round(durationSeconds / 60);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-
-  if (hours === 0) {
-    return `${minutes} min`;
-  }
-
-  if (minutes === 0) {
-    return `${hours} h`;
-  }
-
-  return `${hours} h ${minutes} min`;
-}
-
-const THEME_STORAGE_KEY = "trip-planner-theme";
-
-// Each leg (the segment between two consecutive stops) shares one base hue
-// but shifts from a darker shade (first leg) to a lighter shade (last leg),
-// so the trip reads as one color family while still letting you tell its
-// legs apart.
-const ROUTE_HUE = 212;
-
-function getLegColor(legIndex: number, legCount: number): string {
-  const lightnessStart = 32;
-  const lightnessEnd = 62;
-  const progress = legCount > 1 ? legIndex / (legCount - 1) : 0;
-  const lightness = lightnessStart + progress * (lightnessEnd - lightnessStart);
-  return `hsl(${ROUTE_HUE}, 68%, ${lightness}%)`;
-}
-
-// The order the single toggle button cycles through on each click.
-const AGENCY_CLICK_MODES: AgencyClickMode[] = ["waypoint", "visited", "comment", "edit"];
-
-function nextAgencyClickMode(mode: AgencyClickMode): AgencyClickMode {
-  const index = AGENCY_CLICK_MODES.indexOf(mode);
-  return AGENCY_CLICK_MODES[(index + 1) % AGENCY_CLICK_MODES.length];
-}
-
-const AGENCY_CLICK_MODE_LABEL: Record<AgencyClickMode, string> = {
-  waypoint: "📍 Ajouter comme étape",
-  visited: "✅ Basculer visité",
-  comment: "💬 Ajouter un commentaire",
-  edit: "✏️ Modifier une agence",
-};
-
-// One blank screen row, used to seed both a brand-new agency form and any
-// existing agency that (unusually) has no screens recorded yet — an empty
-// list with no rows at all would leave no obvious way to add the first one.
-function createBlankScreenRow(): AgencyEditorScreenRow {
-  return { brand: "", model: "", count: "1" };
-}
-
-type AgencyEditorScreenRow = { brand: string; model: string; count: string };
-
-type SavedAgencyResponse = {
-  id: string;
-  name: string;
-  address: string;
-  screens: { brand: string; model: string; count: number }[];
-  lat: number;
-  lon: number;
-};
-
-// Images live in Redis, not the repo (see app/api/easter-egg/route.ts) —
-// fetched only once someone actually finds the hidden trigger below.
-type EasterEggImages = { marc: string; nicolas: string; tao: string};
+import type {
+  AgencyEditorScreenRow,
+  EasterEggImages,
+  SavedAgencyResponse,
+  TripResponse,
+  TripState,
+  Theme,
+} from "@/lib/trip-planner-types";
+import {
+  AGENCY_CLICK_MODE_LABEL,
+  THEME_STORAGE_KEY,
+  createBlankScreenRow,
+  createTrip,
+  formatDistance,
+  formatDuration,
+  getLegColor,
+  nextAgencyClickMode,
+} from "@/lib/trip-planner-utils";
 
 export default function Home() {
   const [trip, setTrip] = useState<TripState>(() => createTrip());
@@ -187,108 +80,6 @@ export default function Home() {
   // fully open there regardless of class name.
   const [mobilePlannerOpen, setMobilePlannerOpen] = useState(false);
   const [mobileTallyOpen, setMobileTallyOpen] = useState(false);
-  // Whether the little "i" popover explaining the two new-screens totals
-  // (pooled vs. per-agency) is open.
-  const [screenTotalsInfoOpen, setScreenTotalsInfoOpen] = useState(false);
-  // The "i" button that anchors the popover, and the popover itself. Both
-  // are measured in the layout effect below so the popover can be
-  // positioned with fixed (viewport) coordinates instead of being laid out
-  // relative to a scrolling ancestor — see that effect for why.
-  const infoButtonRef = useRef<HTMLButtonElement>(null);
-  const infoTooltipRef = useRef<HTMLSpanElement>(null);
-  const [infoTooltipStyle, setInfoTooltipStyle] = useState<{ top: number; left: number } | null>(null);
-
-  // The popover used to be `position: absolute` inside `.tallyInfoRow`,
-  // anchored to the top-left of that row. Two problems with that:
-  //   1. It always opened downward from the row, not centered on the "i"
-  //      button, so on a short popover it looked top-heavy.
-  //   2. `.tallyInfoRow` lives inside `.topIslandLeft` / `.resultsCard`,
-  //      which scroll (`overflow: auto`, see globals.css) on the mobile
-  //      bottom-sheet layout. An absolutely positioned descendant is
-  //      clipped to that scrolling box's bounds, so if the popover would
-  //      render below the currently-scrolled-into-view area, it was simply
-  //      cut off — the user had to scroll the *sheet* to reveal it.
-  // Fixing both: compute the button's position with getBoundingClientRect,
-  // then place the popover with `position: fixed` in viewport coordinates.
-  // It's placed just below the button (never on top of it — otherwise it
-  // covers the one control that closes it), falling back to just above,
-  // and finally to whichever side has more room if it doesn't fully fit
-  // either way, clamped so it stays as legible as possible.
-  useLayoutEffect(() => {
-    if (!screenTotalsInfoOpen) {
-      setInfoTooltipStyle(null);
-      return;
-    }
-
-    const button = infoButtonRef.current;
-    if (!button) {
-      return;
-    }
-
-    const buttonRect = button.getBoundingClientRect();
-    const margin = 12;
-    const gap = 8;
-    const tooltipWidth = infoTooltipRef.current?.offsetWidth ?? Math.min(280, window.innerWidth * 0.9);
-    const tooltipHeight = infoTooltipRef.current?.offsetHeight ?? 0;
-
-    // Horizontal: same left edge as the button, clamped so it can't run
-    // off either side of the viewport.
-    let left = buttonRect.left;
-    left = Math.min(left, window.innerWidth - tooltipWidth - margin);
-    left = Math.max(left, margin);
-
-    // Vertical: prefer just below the button; if it doesn't fully fit
-    // there, try just above; if it fits fully in neither, use whichever
-    // side has more room and clamp to the viewport.
-    const spaceBelow = window.innerHeight - buttonRect.bottom - margin;
-    const spaceAbove = buttonRect.top - margin;
-
-    let top: number;
-    if (tooltipHeight <= spaceBelow) {
-      top = buttonRect.bottom + gap;
-    } else if (tooltipHeight <= spaceAbove) {
-      top = buttonRect.top - gap - tooltipHeight;
-    } else if (spaceBelow >= spaceAbove) {
-      top = Math.min(buttonRect.bottom + gap, window.innerHeight - tooltipHeight - margin);
-    } else {
-      top = Math.max(buttonRect.top - gap - tooltipHeight, margin);
-    }
-
-    setInfoTooltipStyle({ top, left });
-  }, [screenTotalsInfoOpen]);
-
-  // Closes the popover the instant the user interacts with anything else —
-  // clicking or tapping elsewhere (including on the popover's own text,
-  // which isn't interactive), typing, scrolling, or resizing the window.
-  // The "i" button itself is excluded so its own onClick can toggle the
-  // popover without this effect fighting it (both firing on the same
-  // click would otherwise cancel each other out: this closes it on
-  // pointerdown, then the button's click reopens it).
-  useEffect(() => {
-    if (!screenTotalsInfoOpen) {
-      return;
-    }
-
-    const closeUnlessButton = (event: Event) => {
-      const button = infoButtonRef.current;
-      if (button && event.target instanceof Node && button.contains(event.target)) {
-        return;
-      }
-      setScreenTotalsInfoOpen(false);
-    };
-
-    document.addEventListener("pointerdown", closeUnlessButton, true);
-    document.addEventListener("keydown", closeUnlessButton, true);
-    window.addEventListener("scroll", closeUnlessButton, true);
-    window.addEventListener("resize", closeUnlessButton);
-
-    return () => {
-      document.removeEventListener("pointerdown", closeUnlessButton, true);
-      document.removeEventListener("keydown", closeUnlessButton, true);
-      window.removeEventListener("scroll", closeUnlessButton, true);
-      window.removeEventListener("resize", closeUnlessButton);
-    };
-  }, [screenTotalsInfoOpen]);
 
   const [agencies, setAgencies] = useState<AgencyMarker[]>([]);
   // Controls what clicking an agency marker on the map does: insert it as
@@ -1452,203 +1243,19 @@ export default function Home() {
         />
       ) : null}
 
-      {/* Always show the tally section if there's data to show in either mode */}
-{screenTally.length > 0 ? (
-    // Selecting an agency (whether visited or marked to revisit) never
-    // changes what this panel shows — it's always the normal full tally.
-    <div className={`topIslandLeft${mobileTallyOpen ? " sheetOpen" : ""}`}>
-      <button
-        type="button"
-        className="sheetHandle"
-        aria-label={mobileTallyOpen ? "Réduire le récapitulatif des écrans" : "Afficher le récapitulatif des écrans"}
-        aria-expanded={mobileTallyOpen}
-        onClick={() => setMobileTallyOpen((open) => !open)}
-      >
-        <span className="sheetHandleBar" aria-hidden="true"><span></span><span></span><span></span></span>
-        <span className="sheetHandleLabel">
-          Écrans{totalNewScreens > 0 ? ` — ${totalNewScreens} neuf${totalNewScreens > 1 ? "s" : ""}` : ""}
-        </span>
-      </button>
-      <section className="resultsCard" aria-live="polite">
-        <h2>Écrans pour l'ensemble du road trip</h2>
-        <ul className="screenTallyList">
-          {screenTally
-            .filter((item) => item.count > 0 || item.hsNeedingReplacementCount > 0)
-            .map((item) => {
-              const newNeeded =
-                newScreensNeededForCount(item.count, item.brand) +
-                newScreensNeededForHs(item.hsNeedingReplacementCount);
-              return (
-                <li key={`${item.brand}-${item.model}`}>
-                  {item.brand} {item.model}
-                  {item.count > 1 ? ` ×${item.count}` : ""}
-                  {newNeeded > 0 ? (
-                    <>
-                      {" — "}
-                      <strong>{newNeeded}</strong> écran{newNeeded > 1 ? "s" : ""} neuf
-                      {newNeeded > 1 ? "s" : ""} à préparer
-                    </>
-                  ) : null}
-                </li>
-              );
-            })}
-        </ul>
-        {totalNewScreens > 0 ? (
-          <p>
-            Total d'écrans neufs à préparer : <strong>{totalNewScreens}</strong>
-          </p>
-        ) : null}
-        {totalNewScreensNoPooling > 0 ? (
-          <p className="tallyInfoRow">
-            Total sans mutualisation entre agences :{" "}
-            <span className="tallyValueWithInfo">
-              <strong>{totalNewScreensNoPooling}</strong>
-              <button
-                type="button"
-                ref={infoButtonRef}
-                className="infoButton"
-                aria-label="Explication des deux totaux d'écrans neufs"
-                aria-expanded={screenTotalsInfoOpen}
-                onClick={() => setScreenTotalsInfoOpen((open) => !open)}
-              >
-                i
-              </button>
-            </span>
-            {screenTotalsInfoOpen ? (
-              <span
-                className="infoTooltip"
-                role="note"
-                ref={infoTooltipRef}
-                style={
-                  infoTooltipStyle
-                    ? { top: infoTooltipStyle.top, left: infoTooltipStyle.left, visibility: "visible" }
-                    : { top: 0, left: 0, visibility: "hidden" }
-                }
-              >
-                Le premier total suppose que les écrans usagés dépareillés d'une agence peuvent être appairés
-                avec ceux d'une autre.
-                <br />
-                Le deuxième calcule chaque agence indépendamment, pour le cas où vous n'apportez pas d'écrans
-                d'une agence à l'autre.
-                <br />
-                <b>Les écrans autres que la marque IIYAMA ne sonts pas comptés pour la mutualisation,
-                  et sont considérés comme nécéssitant deux écrans neufs pour chaque écran usagé récupéré.
-                </b>
-                <br />
-                Les agences marquées comme visitées ne sont plus comptées dans ces totaux.
-                <br />
-                Certains écrans connus comme étant en stock (non installés) sont exclus des écrans neufs à
-                préparer. S'ils peuvent former une paire avec un écran usagé dépareillé d'une autre agence (ou
-                entre eux), ils ne comptent plus non plus comme surplus — même s'ils restent à récupérer sur
-                place.
-                <br />
-                Les écrans connus comme étant HS (hors service) ne comptent jamais comme surplus ni ne peuvent
-                former de paire : ils apparaissent toujours intégralement dans la liste "à récupérer",
-                séparément du surplus. Par défaut ils sont aussi exclus des écrans neufs à préparer — mais un
-                écran HS peut être marqué individuellement (dans lib/screen-math.ts) comme "à remplacer" : il
-                reste exclu du surplus et de la mutualisation comme n'importe quel écran HS, mais ajoute alors sa
-                propre paire d'écrans neufs au total, comme n'importe quel écran usagé non redéployable.
-              </span>
-            ) : null}
-          </p>
-
-        ) : null}
-        {hqStockScreens !== undefined ? (
-          <p className="hqStockRow">
-            <span className="hqStockText">
-              {usefulHqStock.length > 0 ? (
-                <>
-                  Écran{usefulHqStock.length > 1 ? "s" : ""} en stock au siège à apporter (complète
-                  {usefulHqStock.length > 1 ? "nt" : ""} une paire sur ce trajet) :{" "}
-                  {usefulHqStock.map((screen, index) => (
-                    <span key={`${screen.brand}-${screen.model}`}>
-                      <strong>
-                        {screen.brand} {screen.model}
-                      </strong>
-                      {index < usefulHqStock.length - 1 ? ", " : ""}
-                    </span>
-                  ))}
-                  {" — "}
-                  <strong>{hqStockNewScreensSavings}</strong> écran{hqStockNewScreensSavings > 1 ? "s" : ""} neuf
-                  {hqStockNewScreensSavings > 1 ? "s" : ""} économisé{hqStockNewScreensSavings > 1 ? "s" : ""}.
-                </>
-              ) : hqStockScreens.length > 0 ? (
-                "Des écrans sont en stock au siège, mais aucun ne complète de paire sur ce trajet pour le moment."
-              ) : (
-                "Aucun écran en stock au siège pour le moment."
-              )}
-            </span>
-          </p>
-        ) : null}
-        {agencyCommentsTally.length > 0 ? (
-          <>
-            <h3>Informations complémentaires</h3>
-            <ul className="screenTallyList agencyCommentsList">
-              {agencyCommentsTally.map((agency) => (
-                <li key={agency.id}>
-                  <strong>{agency.name}</strong>
-                  {" — "}
-                  {agency.comment}
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : null}
-        {agencyNewScreensTally.length > 0 ? (
-          <>
-            <h3>Par agence</h3>
-            <ul className="screenTallyList">
-              {agencyNewScreensTally.map((agency) => (
-                <li key={agency.id}>
-                  {agency.name}
-                  {" — "}
-                  {agency.newScreens > 0 ? (
-                    <>
-                      <strong>{agency.newScreens}</strong> écran{agency.newScreens > 1 ? "s" : ""} neuf
-                      {agency.newScreens > 1 ? "s" : ""} nécessaire{agency.newScreens > 1 ? "s" : ""}
-                    </>
-                  ) : (
-                    "aucun écran neuf nécessaire"
-                  )}
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : null}
-        {leftoverScreensTally.length > 0 ? (
-          <>
-            <h3>Écrans à récupérer par modèle</h3>
-            <ul className="screenTallyList">
-              {leftoverScreensTally.map((item) => (
-                <li key={`${item.brand}-${item.model}-leftover`}>
-                  {item.brand} {item.model}
-                  {item.leftover > 0 ? (
-                    <>
-                      {" — "}
-                      <strong>{item.leftover}</strong> écran{item.leftover > 1 ? "s" : ""} en surplus
-                    </>
-                  ) : null}
-                  {item.hsCount > 0 ? (
-                    <>
-                      {item.leftover > 0 ? " · " : " — "}
-                      <strong>{item.hsCount}</strong> <span className="hsBadge">HS</span>
-                      {item.hsNeedingReplacementCount > 0 ? (
-                        <span className="hsBadge hsBadgeReplace">
-                          {item.hsNeedingReplacementCount === item.hsCount
-                            ? "à remplacer"
-                            : `${item.hsNeedingReplacementCount} à remplacer`}
-                        </span>
-                      ) : null}
-                    </>
-                  ) : null}
-                </li>
-                    ))}
-                  </ul>
-                </>
-              ) : null}
-            </section>
-          </div>
-      ) : null}
+      <ScreenTallyPanel
+        screenTally={screenTally}
+        totalNewScreens={totalNewScreens}
+        totalNewScreensNoPooling={totalNewScreensNoPooling}
+        hqStockScreens={hqStockScreens}
+        usefulHqStock={usefulHqStock}
+        hqStockNewScreensSavings={hqStockNewScreensSavings}
+        agencyCommentsTally={agencyCommentsTally}
+        agencyNewScreensTally={agencyNewScreensTally}
+        leftoverScreensTally={leftoverScreensTally}
+        mobileTallyOpen={mobileTallyOpen}
+        onToggleMobileTally={() => setMobileTallyOpen((open) => !open)}
+      />
       <div className={`topIsland${mobilePlannerOpen ? " sheetOpen" : ""}`}>
         <button
           type="button"
@@ -1850,268 +1457,53 @@ export default function Home() {
             }
 
             return (
-              <div className="commentModalBackdrop" onClick={closeCommentEditor}>
-                <div
-                  className="commentModal"
-                  role="dialog"
-                  aria-modal="true"
-                  aria-labelledby="commentModalTitle"
-                  onClick={(event) => event.stopPropagation()}
-                >
-                  <div className="commentModalHeader">
-                    <div>
-                      <h2 id="commentModalTitle">{agency.name}</h2>
-                      <p className="commentModalAddress">{agency.address}</p>
-                    </div>
-                    <button
-                      type="button"
-                      className="commentModalClose"
-                      aria-label="Fermer"
-                      onClick={closeCommentEditor}
-                    >
-                      ✕
-                    </button>
-                  </div>
-
-                  <textarea
-                    className="commentModalTextarea"
-                    value={commentDraft}
-                    onChange={(event) => setCommentDraft(event.target.value)}
-                    placeholder="Ajoutez des infos ou un commentaire pour cette agence…"
-                    rows={5}
-                    autoFocus
-                    disabled={commentSaving}
-                  />
-
-                  {commentSaveError ? <p className="error">{commentSaveError}</p> : null}
-
-                  <div className="commentModalActions">
-                    <button type="button" onClick={closeCommentEditor} disabled={commentSaving}>
-                      Annuler
-                    </button>
-                    <button
-                      type="button"
-                      className="commentModalSave"
-                      onClick={() => saveAgencyComment(agency.id, commentDraft)}
-                      disabled={commentSaving}
-                    >
-                      {commentSaving ? "Enregistrement…" : "Enregistrer"}
-                    </button>
-                  </div>
-                </div>
-              </div>
+              <AgencyCommentModal
+                agency={agency}
+                commentDraft={commentDraft}
+                onCommentDraftChange={setCommentDraft}
+                commentSaving={commentSaving}
+                commentSaveError={commentSaveError}
+                onClose={closeCommentEditor}
+                onSave={() => saveAgencyComment(agency.id, commentDraft)}
+              />
             );
           })()
         : null}
 
-      {agencyEditorId
-        ? (() => {
-            const isNew = agencyEditorId === "new";
-            const busy = agencyEditorSaving || agencyEditorDeleting;
-
-            return (
-              <div className="commentModalBackdrop" onClick={closeAgencyEditor}>
-                <div
-                  className="commentModal agencyEditorModal"
-                  role="dialog"
-                  aria-modal="true"
-                  aria-labelledby="agencyEditorModalTitle"
-                  onClick={(event) => event.stopPropagation()}
-                >
-                  <div className="commentModalHeader">
-                    <div>
-                      <h2 id="agencyEditorModalTitle">{isNew ? "Ajouter une agence" : "Modifier l'agence"}</h2>
-                    </div>
-                    <button
-                      type="button"
-                      className="commentModalClose"
-                      aria-label="Fermer"
-                      onClick={closeAgencyEditor}
-                    >
-                      ✕
-                    </button>
-                  </div>
-
-                  <label htmlFor="agencyEditorName">Nom de l'agence</label>
-                  <input
-                    id="agencyEditorName"
-                    value={agencyEditorName}
-                    onChange={(event) => setAgencyEditorName(event.target.value)}
-                    disabled={busy}
-                  />
-
-                  <label htmlFor="agencyEditorAddress">Adresse</label>
-                  <AddressAutocomplete
-                    id="agencyEditorAddress"
-                    value={agencyEditorAddress}
-                    onChange={setAgencyEditorAddress}
-                    placeholder="Adresse de l'agence"
-                    disabled={busy}
-                  />
-
-                  <div className="agencyEditorScreensHeading">
-                    <span>Écrans</span>
-                    <button type="button" onClick={addAgencyEditorScreenRow} disabled={busy}>
-                      + Ajouter un écran
-                    </button>
-                  </div>
-
-                  {agencyEditorScreens.map((screen, index) => (
-                    <div className="agencyEditorScreenRow" key={`agency-editor-screen-${index}`}>
-                      <input
-                        aria-label={`Marque de l'écran ${index + 1}`}
-                        placeholder="Marque (ex : IIYAMA)"
-                        value={screen.brand}
-                        onChange={(event) => updateAgencyEditorScreen(index, "brand", event.target.value)}
-                        disabled={busy}
-                      />
-                      <input
-                        aria-label={`Modèle de l'écran ${index + 1}`}
-                        placeholder="Modèle"
-                        value={screen.model}
-                        onChange={(event) => updateAgencyEditorScreen(index, "model", event.target.value)}
-                        disabled={busy}
-                      />
-                      <input
-                        aria-label={`Quantité de l'écran ${index + 1}`}
-                        placeholder="Qté"
-                        type="number"
-                        min={1}
-                        value={screen.count}
-                        onChange={(event) => updateAgencyEditorScreen(index, "count", event.target.value)}
-                        disabled={busy}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => removeAgencyEditorScreenRow(index)}
-                        disabled={busy}
-                      >
-                        Supprimer
-                      </button>
-                    </div>
-                  ))}
-
-                  {agencyEditorError ? <p className="error">{agencyEditorError}</p> : null}
-
-                  <div className="commentModalActions">
-                    {!isNew ? (
-                      <button
-                        type="button"
-                        className="agencyEditorDelete"
-                        onClick={() => void deleteAgencyEditor()}
-                        disabled={busy}
-                      >
-                        {agencyEditorDeleting ? "Suppression…" : "Supprimer l'agence"}
-                      </button>
-                    ) : null}
-                    <button type="button" onClick={closeAgencyEditor} disabled={busy}>
-                      Annuler
-                    </button>
-                    <button
-                      type="button"
-                      className="commentModalSave"
-                      onClick={() => void saveAgencyEditor()}
-                      disabled={busy}
-                    >
-                      {agencyEditorSaving ? "Enregistrement…" : "Enregistrer"}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            );
-          })()
-        : null}
+      {agencyEditorId ? (
+        <AgencyEditorModal
+          isNew={agencyEditorId === "new"}
+          name={agencyEditorName}
+          onNameChange={setAgencyEditorName}
+          address={agencyEditorAddress}
+          onAddressChange={setAgencyEditorAddress}
+          screens={agencyEditorScreens}
+          onAddScreenRow={addAgencyEditorScreenRow}
+          onUpdateScreenRow={updateAgencyEditorScreen}
+          onRemoveScreenRow={removeAgencyEditorScreenRow}
+          error={agencyEditorError}
+          saving={agencyEditorSaving}
+          deleting={agencyEditorDeleting}
+          onDelete={() => void deleteAgencyEditor()}
+          onClose={closeAgencyEditor}
+          onSave={() => void saveAgencyEditor()}
+        />
+      ) : null}
 
       {hqStockEditorOpen ? (
-        <div className="commentModalBackdrop" onClick={closeHqStockEditor}>
-          <div
-            className="commentModal hqStockModal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="hqStockModalTitle"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="commentModalHeader">
-              <div>
-                <h2 id="hqStockModalTitle">Écrans en stock au siège</h2>
-                <p className="commentModalAddress">
-                  Plusieurs modèles différents peuvent être en stock en même temps (par ex. un B5 et un B6), mais
-                  au plus un exemplaire de chaque modèle.
-                </p>
-              </div>
-              <button
-                type="button"
-                className="commentModalClose"
-                aria-label="Fermer"
-                onClick={closeHqStockEditor}
-              >
-                ✕
-              </button>
-            </div>
-
-            {hqStockScreens && hqStockScreens.length > 0 ? (
-              <ul className="hqStockList">
-                {hqStockScreens.map((screen) => {
-                  const key = `${screen.brand}|${screen.model}`;
-                  const removing = hqStockRemovingKey === key;
-                  return (
-                    <li key={key} className="hqStockListItem">
-                      <span>
-                        {screen.brand} {screen.model}
-                      </span>
-                      <button
-                        type="button"
-                        className="hqStockListRemove"
-                        onClick={() => void removeHqStockEntry(screen.brand, screen.model)}
-                        disabled={removing || hqStockRemovingKey !== null}
-                        aria-label={`Retirer ${screen.brand} ${screen.model} du stock`}
-                      >
-                        {removing ? "Suppression…" : "Retirer"}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <p className="hqStockEmpty">Aucun écran en stock au siège pour le moment.</p>
-            )}
-
-            <label htmlFor="hqStockBrand">Marque</label>
-            <input
-              id="hqStockBrand"
-              placeholder="Marque (ex : IIYAMA)"
-              value={hqStockBrandDraft}
-              onChange={(event) => setHqStockBrandDraft(event.target.value)}
-              disabled={hqStockSaving}
-              autoFocus
-            />
-
-            <label htmlFor="hqStockModel">Modèle</label>
-            <input
-              id="hqStockModel"
-              placeholder="Modèle"
-              value={hqStockModelDraft}
-              onChange={(event) => setHqStockModelDraft(event.target.value)}
-              disabled={hqStockSaving}
-            />
-
-            {hqStockError ? <p className="error">{hqStockError}</p> : null}
-
-            <div className="commentModalActions">
-              <button type="button" onClick={closeHqStockEditor} disabled={hqStockSaving}>
-                Fermer
-              </button>
-              <button
-                type="button"
-                className="commentModalSave"
-                onClick={() => void addHqStockEntry()}
-                disabled={hqStockSaving}
-              >
-                {hqStockSaving ? "Ajout…" : "Ajouter au stock"}
-              </button>
-            </div>
-          </div>
-        </div>
+        <HqStockModal
+          screens={hqStockScreens}
+          removingKey={hqStockRemovingKey}
+          brandDraft={hqStockBrandDraft}
+          onBrandDraftChange={setHqStockBrandDraft}
+          modelDraft={hqStockModelDraft}
+          onModelDraftChange={setHqStockModelDraft}
+          saving={hqStockSaving}
+          error={hqStockError}
+          onRemove={(brand, model) => void removeHqStockEntry(brand, model)}
+          onAdd={() => void addHqStockEntry()}
+          onClose={closeHqStockEditor}
+        />
       ) : null}
 
       {/* Floating Action Button for Calculate - Mobile only */}
