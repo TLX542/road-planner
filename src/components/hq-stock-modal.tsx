@@ -3,8 +3,6 @@
 type HqStockModalProps = {
   screens: { brand: string; model: string }[] | undefined;
   removingKey: string | null;
-  brandDraft: string;
-  onBrandDraftChange: (value: string) => void;
   modelDraft: string;
   onModelDraftChange: (value: string) => void;
   saving: boolean;
@@ -19,8 +17,6 @@ type HqStockModalProps = {
 export function HqStockModal({
   screens,
   removingKey,
-  brandDraft,
-  onBrandDraftChange,
   modelDraft,
   onModelDraftChange,
   saving,
@@ -81,11 +77,9 @@ export function HqStockModal({
         <label htmlFor="hqStockBrand">Marque</label>
         <input
           id="hqStockBrand"
-          placeholder="Marque (ex : IIYAMA)"
-          value={brandDraft}
-          onChange={(event) => onBrandDraftChange(event.target.value)}
+          value="IIYAMA"
+          readOnly
           disabled={saving}
-          autoFocus
         />
 
         <label htmlFor="hqStockModel">Modèle</label>

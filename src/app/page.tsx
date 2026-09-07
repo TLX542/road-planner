@@ -118,14 +118,12 @@ export default function Home() {
   // nothing in stock".
   const [hqStockScreens, setHqStockScreens] = useState<{ brand: string; model: string }[] | undefined>(undefined);
   const [hqStockEditorOpen, setHqStockEditorOpen] = useState(false);
-  const [hqStockBrandDraft, setHqStockBrandDraft] = useState("");
   const [hqStockModelDraft, setHqStockModelDraft] = useState("");
   const [hqStockSaving, setHqStockSaving] = useState(false);
   // Tracks which entry (as a "brand|model" key) is mid-removal, so only
   // that row's button shows a busy state rather than the whole modal.
   const [hqStockRemovingKey, setHqStockRemovingKey] = useState<string | null>(null);
   const [hqStockError, setHqStockError] = useState("");
-  const [selectedAgencyId, setSelectedAgencyId] = useState<string | null>(null);
 
   // Sync with the theme the inline layout script already applied, without
   // fighting SSR (see layout.tsx for the pre-hydration script).
@@ -203,7 +201,6 @@ export default function Home() {
   // blank add-form — it isn't seeded from an existing entry, since a
   // model in stock is added/removed rather than edited in place.
   const openHqStockEditor = useCallback(() => {
-    setHqStockBrandDraft("");
     setHqStockModelDraft("");
     setHqStockError("");
     setHqStockEditorOpen(true);
@@ -211,7 +208,6 @@ export default function Home() {
 
   const closeHqStockEditor = useCallback(() => {
     setHqStockEditorOpen(false);
-    setHqStockBrandDraft("");
     setHqStockModelDraft("");
     setHqStockError("");
     setHqStockSaving(false);
@@ -222,11 +218,11 @@ export default function Home() {
   // the form) so several models can be added back-to-back, e.g. a B5 then
   // a B6.
   const addHqStockEntry = useCallback(async () => {
-    const brand = hqStockBrandDraft.trim();
+    const brand = "IIYAMA";
     const model = hqStockModelDraft.trim();
 
-    if (!brand || !model) {
-      setHqStockError("La marque et le modèle sont requis.");
+    if (!model) {
+      setHqStockError("Le modèle est requis.");
       return;
     }
 
@@ -250,14 +246,13 @@ export default function Home() {
       }
 
       setHqStockScreens(data.screens);
-      setHqStockBrandDraft("");
       setHqStockModelDraft("");
       setHqStockSaving(false);
     } catch (saveError) {
       setHqStockError(saveError instanceof Error ? saveError.message : "Échec de l'ajout de l'écran en stock.");
       setHqStockSaving(false);
     }
-  }, [hqStockBrandDraft, hqStockModelDraft]);
+  }, [hqStockModelDraft]);
 
   // Removes a single screen model from HQ stock — e.g. once it's actually
   // been taken along on a trip. The rest of the stock is left untouched.
@@ -958,9 +953,6 @@ export default function Home() {
   // the agency as a waypoint instead.
   const handleAgencyMarkerClick = useCallback(
     (agency: AgencyMarker) => {
-      // Track the last clicked agency for special tally display
-      setSelectedAgencyId(agency.id);
-
       if (agencyClickMode === "waypoint") {
         addAgencyAsEarliestWaypoint(agency);
       } else if (agencyClickMode === "visited") {
@@ -971,7 +963,7 @@ export default function Home() {
         openCommentEditor(agency.id);
       }
     },
-    [agencyClickMode, addAgencyAsEarliestWaypoint, toggleAgencyVisited, openAgencyEditor, openCommentEditor, setSelectedAgencyId],
+    [agencyClickMode, addAgencyAsEarliestWaypoint, toggleAgencyVisited, openAgencyEditor, openCommentEditor],
   );
 
   // Every fetchTrip call re-geocodes all stops from scratch and can take a
@@ -1494,8 +1486,6 @@ export default function Home() {
         <HqStockModal
           screens={hqStockScreens}
           removingKey={hqStockRemovingKey}
-          brandDraft={hqStockBrandDraft}
-          onBrandDraftChange={setHqStockBrandDraft}
           modelDraft={hqStockModelDraft}
           onModelDraftChange={setHqStockModelDraft}
           saving={hqStockSaving}
