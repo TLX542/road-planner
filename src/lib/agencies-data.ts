@@ -88,6 +88,8 @@ export async function getAgencies(): Promise<AgencyRecord[]> {
 export type HqStockScreen = {
   brand: string;
   model: string;
+  // how many identical (brand, model) units are in stock at HQ
+  count: number;
 };
 
 function sameHqStockModel(a: HqStockScreen, b: { brand: string; model: string }): boolean {
@@ -101,7 +103,17 @@ async function loadHqStock(): Promise<HqStockScreen[]> {
   // this key instead of an array. Normalize whatever shape comes back
   // from Redis into a list.
   const data = await redis.get<HqStockScreen[] | HqStockScreen>(HQ_STOCK_KEY);
-  const screens = !data ? [] : Array.isArray(data) ? data : [data];
+  const screens = !data
+    ? []
+    : Array.isArray(data)
+      ? data.map(screen => ({
+          ...screen,
+          count: screen.count !== undefined ? screen.count : 1 // Default to 1 for backward compatibility
+        }))
+      : [{
+          ...data,
+          count: data.count !== undefined ? data.count : 1 // Default to 1 for backward compatibility
+        }];
 
   cachedHqStock = screens;
   hqStockLoaded = true;
@@ -124,33 +136,65 @@ export async function getHqStockScreens(): Promise<HqStockScreen[]> {
 }
 
 /**
- * Adds a screen model to HQ stock. Throws HttpError(409, ...) if that
- * (brand, model) is already recorded in stock — there can only be one of
- * each model at a time, but any number of distinct models.
+ * Adds a screen model to HQ stock. If the model already exists, increments its count.
+ * Otherwise, adds a new entry with count 1.
  */
 export async function addHqStockScreen(screen: HqStockScreen): Promise<HqStockScreen[]> {
   const screens = await loadHqStock();
 
-  if (screens.some((existing) => sameHqStockModel(existing, screen))) {
-    throw new HttpError(409, `"${screen.brand} ${screen.model}" est déjà en stock au siège.`);
+  // Find if this model already exists
+  const existingIndex = screens.findIndex((existing) =>
+    sameHqStockModel(existing, screen)
+  );
+
+  let updated: HqStockScreen[];
+
+  if (existingIndex >= 0) {
+    // Model exists, increment its count
+    updated = [...screens];
+    updated[existingIndex] = {
+      ...updated[existingIndex],
+      count: updated[existingIndex].count + 1
+    };
+  } else {
+    // Model doesn't exist, add it with count 1
+    updated = [...screens, { ...screen, count: 1 }];
   }
 
-  const updated = [...screens, screen];
   await persistHqStock(updated);
   return updated;
 }
 
 /**
  * Removes a single screen model from HQ stock — e.g. once it's actually
- * been taken along on a trip. Throws HttpError(404, ...) if that
+ * been taken along on a trip. Decrements the count, and removes the entry
+ * entirely if count reaches 0. Throws HttpError(404, ...) if that
  * (brand, model) isn't currently in stock.
  */
 export async function removeHqStockScreen(brand: string, model: string): Promise<HqStockScreen[]> {
   const screens = await loadHqStock();
-  const updated = screens.filter((existing) => !sameHqStockModel(existing, { brand, model }));
 
-  if (updated.length === screens.length) {
+  // Find if this model exists
+  const existingIndex = screens.findIndex((existing) =>
+    sameHqStockModel(existing, { brand, model })
+  );
+
+  if (existingIndex === -1) {
     throw new HttpError(404, `"${brand} ${model}" n'est pas en stock au siège.`);
+  }
+
+  let updated: HqStockScreen[];
+
+  // Decrement the count
+  updated = [...screens];
+  updated[existingIndex] = {
+    ...updated[existingIndex],
+    count: updated[existingIndex].count - 1
+  };
+
+  // If count reaches 0, remove the entry entirely
+  if (updated[existingIndex].count <= 0) {
+    updated = updated.filter((_, index) => index !== existingIndex);
   }
 
   await persistHqStock(updated);
@@ -176,7 +220,7 @@ export function parseHqStockInput(body: unknown): HqStockScreen {
     throw new HttpError(400, "model is required.");
   }
 
-  return { brand: brand.trim(), model: model.trim() };
+  return { brand: brand.trim(), model: model.trim(), count: 1 };
 }
 
 export async function getGeocodedAgencies(): Promise<GeocodedAgency[]> {

@@ -1150,6 +1150,56 @@ input:disabled {
   font-size: 0.9rem;
 }
 
+.hqStockControls {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+/* HQ Stock buttons */
+.hqStockBtn {
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+  padding: 0.3rem 0.5rem;
+  font-weight: 600;
+  cursor: pointer;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.85rem;
+  min-width: 1.8rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.hqStockBtn:hover:not(:disabled) {
+  border-color: var(--primary);
+}
+.hqStockBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Remove variant */
+.hqStockRemoveBtn {
+  background: transparent;
+  color: var(--danger);
+  border-color: var(--danger);
+}
+.hqStockRemoveBtn:hover:not(:disabled) {
+  background: var(--danger);
+  color: #fff;
+}
+
+/* Add variant */
+.hqStockAddBtn {
+  background: var(--primary);
+  color: #fff;
+  border-color: var(--primary);
+}
+.hqStockAddBtn:hover:not(:disabled) {
+  background: var(--primary-strong);
+}
+
 .hqStockListRemove {
   flex: 0 0 auto;
   border: 1px solid var(--border);

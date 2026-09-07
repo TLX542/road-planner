@@ -1,14 +1,18 @@
 "use client";
 
+import { useEffect, useState } from "react";
+
 type HqStockModalProps = {
-  screens: { brand: string; model: string }[] | undefined;
+  screens: { brand: string; model: string; count: number }[] | undefined;
   removingKey: string | null;
+  brandDraft: string;
+  onBrandDraftChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
   modelDraft: string;
-  onModelDraftChange: (value: string) => void;
+  onModelDraftChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
   saving: boolean;
   error: string;
   onRemove: (brand: string, model: string) => void;
-  onAdd: () => void;
+  onAdd: (brand: string, model: string) => void;
   onClose: () => void;
 };
 
@@ -17,6 +21,8 @@ type HqStockModalProps = {
 export function HqStockModal({
   screens,
   removingKey,
+  brandDraft,
+  onBrandDraftChange,
   modelDraft,
   onModelDraftChange,
   saving,
@@ -38,8 +44,8 @@ export function HqStockModal({
           <div>
             <h2 id="hqStockModalTitle">Écrans en stock au siège</h2>
             <p className="commentModalAddress">
-              Plusieurs modèles différents peuvent être en stock en même temps (par ex. un B5 et un B6), mais
-              au plus un exemplaire de chaque modèle.
+              Plusieurs modèles différents peuvent être en stock en même temps (par ex. un B5 et un B6), et
+              plusieurs exemplaires du même modèle peuvent également être en stock.
             </p>
           </div>
           <button type="button" className="commentModalClose" aria-label="Fermer" onClick={onClose}>
@@ -49,23 +55,38 @@ export function HqStockModal({
 
         {screens && screens.length > 0 ? (
           <ul className="hqStockList">
-            {screens.map((screen) => {
+            {[...new Map(
+              screens.map(s => [`${s.brand}|${s.model}`, s])
+            ).values()].map((screen) => {
               const key = `${screen.brand}|${screen.model}`;
               const removing = removingKey === key;
               return (
                 <li key={key} className="hqStockListItem">
-                  <span>
+                  <span className="hqStockLabel">
                     {screen.brand} {screen.model}
                   </span>
-                  <button
-                    type="button"
-                    className="hqStockListRemove"
-                    onClick={() => onRemove(screen.brand, screen.model)}
-                    disabled={removing || removingKey !== null}
-                    aria-label={`Retirer ${screen.brand} ${screen.model} du stock`}
-                  >
-                    {removing ? "Suppression…" : "Retirer"}
-                  </button>
+                  <div className="hqStockControls">
+                    <button
+                      type="button"
+                      onClick={() => onRemove(screen.brand, screen.model)}
+                      disabled={saving || removing}
+                      className="hqStockBtn hqStockRemoveBtn"
+                    >
+                      −
+                    </button>
+                    <span className="hqStockCount">{screen.count}</span>
+                    <button
+                      type="button"
+                      onClick={() => onAdd(screen.brand, screen.model)}
+                      disabled={saving || removing}
+                      className="hqStockBtn hqStockAddBtn"
+                    >
+                      +
+                    </button>
+                  </div>
+                  {removing && (
+                    <div className="hqStockRemoving">Suppression…</div>
+                  )}
                 </li>
               );
             })}
@@ -77,8 +98,9 @@ export function HqStockModal({
         <label htmlFor="hqStockBrand">Marque</label>
         <input
           id="hqStockBrand"
-          value="IIYAMA"
-          readOnly
+          placeholder="Marque"
+          value={brandDraft}
+          onChange={onBrandDraftChange}
           disabled={saving}
         />
 
@@ -87,7 +109,7 @@ export function HqStockModal({
           id="hqStockModel"
           placeholder="Modèle"
           value={modelDraft}
-          onChange={(event) => onModelDraftChange(event.target.value)}
+          onChange={onModelDraftChange}
           disabled={saving}
         />
 
@@ -97,7 +119,7 @@ export function HqStockModal({
           <button type="button" onClick={onClose} disabled={saving}>
             Fermer
           </button>
-          <button type="button" className="commentModalSave" onClick={onAdd} disabled={saving}>
+          <button type="button" className="commentModalSave" onClick={() => onAdd(brandDraft, modelDraft)} disabled={saving}>
             {saving ? "Ajout…" : "Ajouter au stock"}
           </button>
         </div>

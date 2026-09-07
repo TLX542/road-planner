@@ -116,8 +116,9 @@ export default function Home() {
   // "not fetched yet" (so the tally line below can stay hidden until we
   // actually know); an empty array means "fetched, and there's genuinely
   // nothing in stock".
-  const [hqStockScreens, setHqStockScreens] = useState<{ brand: string; model: string }[] | undefined>(undefined);
+  const [hqStockScreens, setHqStockScreens] = useState<{ brand: string; model: string; count: number }[] | undefined>(undefined);
   const [hqStockEditorOpen, setHqStockEditorOpen] = useState(false);
+  const [hqStockBrandDraft, setHqStockBrandDraft] = useState("IIYAMA");
   const [hqStockModelDraft, setHqStockModelDraft] = useState("");
   const [hqStockSaving, setHqStockSaving] = useState(false);
   // Tracks which entry (as a "brand|model" key) is mid-removal, so only
@@ -178,7 +179,7 @@ export default function Home() {
           return;
         }
 
-        const data = (await response.json()) as { screens?: { brand: string; model: string }[] };
+        const data = (await response.json()) as { screens?: { brand: string; model: string; count: number }[] };
         if (!cancelled) {
           setHqStockScreens(Array.isArray(data.screens) ? data.screens : []);
         }
@@ -201,6 +202,7 @@ export default function Home() {
   // blank add-form — it isn't seeded from an existing entry, since a
   // model in stock is added/removed rather than edited in place.
   const openHqStockEditor = useCallback(() => {
+    setHqStockBrandDraft("IIYAMA");
     setHqStockModelDraft("");
     setHqStockError("");
     setHqStockEditorOpen(true);
@@ -218,9 +220,13 @@ export default function Home() {
   // the form) so several models can be added back-to-back, e.g. a B5 then
   // a B6.
   const addHqStockEntry = useCallback(async () => {
-    const brand = "IIYAMA";
+    const brand = hqStockBrandDraft.trim();
     const model = hqStockModelDraft.trim();
 
+    if (!brand) {
+      setHqStockError("La marque est requise.");
+      return;
+    }
     if (!model) {
       setHqStockError("Le modèle est requis.");
       return;
@@ -237,7 +243,7 @@ export default function Home() {
       });
 
       const data = (await response.json().catch(() => ({}))) as {
-        screens?: { brand: string; model: string }[];
+        screens?: { brand: string; model: string; count: number }[];
         error?: string;
       };
 
@@ -252,13 +258,51 @@ export default function Home() {
       setHqStockError(saveError instanceof Error ? saveError.message : "Échec de l'ajout de l'écran en stock.");
       setHqStockSaving(false);
     }
-  }, [hqStockModelDraft]);
+  }, [hqStockBrandDraft, hqStockModelDraft]);
+
+  const addHqStockEntryWithBrandModel = useCallback(async (brand: string, model: string) => {
+    if (!brand) {
+      setHqStockError("La marque est requise.");
+      return;
+    }
+    if (!model) {
+      setHqStockError("Le modèle est requis.");
+      return;
+    }
+
+    setHqStockSaving(true);
+    setHqStockError("");
+
+    try {
+      const response = await fetch("/api/hq-stock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ brand, model }),
+      });
+
+      const data = (await response.json().catch(() => ({}))) as {
+        screens?: { brand: string; model: string; count: number }[];
+        error?: string;
+      };
+
+      if (!response.ok || !data.screens) {
+        throw new Error(data.error || "Échec de l'ajout de l'écran en stock.");
+      }
+
+      setHqStockScreens(data.screens);
+      setHqStockSaving(false);
+    } catch (saveError) {
+      setHqStockError(saveError instanceof Error ? saveError.message : "Échec de l'ajout de l'écran en stock.");
+      setHqStockSaving(false);
+    }
+  }, []);
 
   // Removes a single screen model from HQ stock — e.g. once it's actually
   // been taken along on a trip. The rest of the stock is left untouched.
   const removeHqStockEntry = useCallback(async (brand: string, model: string) => {
-    const key = `${brand}|${model}`;
-    setHqStockRemovingKey(key);
+    if (!hqStockScreens) return;
+
+    setHqStockRemovingKey(`${brand}|${model}`);
     setHqStockError("");
 
     try {
@@ -269,7 +313,7 @@ export default function Home() {
       });
 
       const data = (await response.json().catch(() => ({}))) as {
-        screens?: { brand: string; model: string }[];
+        screens?: { brand: string; model: string; count: number }[];
         error?: string;
       };
 
@@ -285,7 +329,7 @@ export default function Home() {
     } finally {
       setHqStockRemovingKey(null);
     }
-  }, []);
+  }, [hqStockScreens]);
 
   // Cycles an agency's state through 0 (unvisited), 1 (visited), 2 (orange/needs return)
   // and persists it to the shared backend. If the save fails, the flip is
@@ -676,7 +720,7 @@ export default function Home() {
   // completes an old-old pair with the trip's stranded leftover of that
   // model instead of that leftover needing its own brand-new pair.
   const hqStockNewScreensSavings = useMemo(
-    () => totalNewScreensSavingsFromHqStock(screenTally, hqStockScreens ?? []),
+    () => totalNewScreensSavingsFromHqStock(screenTally, (hqStockScreens ?? []).map(({ brand, model }) => ({ brand, model }))),
     [screenTally, hqStockScreens],
   );
 
@@ -1486,12 +1530,14 @@ export default function Home() {
         <HqStockModal
           screens={hqStockScreens}
           removingKey={hqStockRemovingKey}
+          brandDraft={hqStockBrandDraft}
+          onBrandDraftChange={(e) => setHqStockBrandDraft(e.target.value)}
           modelDraft={hqStockModelDraft}
-          onModelDraftChange={setHqStockModelDraft}
+          onModelDraftChange={(e) => setHqStockModelDraft(e.target.value)}
           saving={hqStockSaving}
           error={hqStockError}
           onRemove={(brand, model) => void removeHqStockEntry(brand, model)}
-          onAdd={() => void addHqStockEntry()}
+          onAdd={(brand, model) => void addHqStockEntryWithBrandModel(brand, model)}
           onClose={closeHqStockEditor}
         />
       ) : null}
