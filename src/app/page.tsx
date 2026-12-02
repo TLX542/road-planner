@@ -349,10 +349,14 @@ const [celebrationOpen, setCelebrationOpen] = useState(false);
       const nextState = (currentState + 1) % 3;
       const nextVisited = nextState === 1;
 
-      // Only worth celebrating when this click is what visits the last
-      // remaining unvisited agency.
-      const unvisitedBefore = agencies.filter((agency) => !agency.visited).length;
-      const isLastUnvisited = unvisitedBefore === 1 && nextVisited;
+      // Worth celebrating when this click is what completes the set: every
+      // agency ends up in a "done" state — visited (1) or to return (2) —
+      // meaning the trip's screen prep is done.
+      const stateOf = (agency: typeof agencies[number]) =>
+        agency.id === agencyId ? nextState : (agency.state ?? 0);
+      const allDoneBefore = agencies.every((agency) => (agency.state ?? 0) !== 0);
+      const allDoneAfter = agencies.every((agency) => stateOf(agency) !== 0);
+      const completesTheSet = !allDoneBefore && allDoneAfter;
 
       setAgencies((current) =>
         current.map((agency) =>
@@ -369,7 +373,7 @@ const [celebrationOpen, setCelebrationOpen] = useState(false);
           if (!response.ok) {
             throw new Error("Échec de l'enregistrement de l'état de l'agence.");
           }
-          if (isLastUnvisited) {
+          if (completesTheSet) {
             setCelebrationOpen(true);
           }
         })

@@ -31,21 +31,28 @@ function ConfettiCanvas() {
     window.addEventListener("resize", resize);
 
     const colors = ["#2563eb", "#16a34a", "#ea580c", "#7c3aed", "#d946ef", "#f59e0b"];
-    const particles = Array.from({ length: 48 }, () => {
-      // Bias the burst upward so it rains down over the message.
-      const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.5;
-      const speed = 4 + Math.random() * 9;
+    const particles = Array.from({ length: 110 }, () => {
+      // Spread the burst across the whole width so confetti fills the screen,
+      // starting low and shooting upward so it rains back down over the text.
+      const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.6;
+      const speed = 5 + Math.random() * 10;
       return {
-        x: canvas.width / 2,
-        y: canvas.height * 0.6,
+        x: Math.random() * canvas.width,
+        y: canvas.height * 0.8,
         vx: Math.cos(angle) * speed,
         vy: Math.sin(angle) * speed,
-        size: 3 + Math.random() * 4,
+        size: 3 + Math.random() * 5,
         color: colors[Math.floor(Math.random() * colors.length)],
-        life: 40 + Math.random() * 70,
+        life: 80 + Math.random() * 90,
+        maxLife: 0,
         rotation: Math.random() * Math.PI * 2,
         rotationSpeed: (Math.random() - 0.5) * 0.3,
       };
+    });
+    // Track each particle's full lifespan so the fade plays out smoothly over
+    // the whole flight instead of snapping at the very end.
+    particles.forEach((p) => {
+      p.maxLife = p.life;
     });
 
     let active = true;
@@ -65,7 +72,7 @@ function ConfettiCanvas() {
         alive += 1;
         particle.x += particle.vx;
         particle.y += particle.vy;
-        particle.vy += 0.22; // gravity
+        particle.vy += 0.17; // gentler gravity, longer float
         particle.vx *= 0.96; // light air resistance
         particle.rotation += particle.rotationSpeed;
         particle.life -= 1;
@@ -73,7 +80,7 @@ function ConfettiCanvas() {
         ctx.save();
         ctx.translate(particle.x, particle.y);
         ctx.rotate(particle.rotation);
-        ctx.globalAlpha = Math.min(1, particle.life / 45);
+        ctx.globalAlpha = Math.min(1, particle.life / particle.maxLife);
         ctx.fillStyle = particle.color;
         ctx.fillRect(
           -particle.size / 2,
