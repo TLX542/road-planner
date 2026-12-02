@@ -82,7 +82,7 @@ function ConfettiCanvas() {
 
       // Keep spawning confetti during the emission window so it rains
       // continuously instead of popping once and vanishing.
-      if (elapsed < emitDurationMs && Math.random() < 0.25) {
+      if (elapsed < emitDurationMs && Math.random() < 0.55) {
         const p = spawn();
         p.maxLife = p.life;
         particles.push(p);
