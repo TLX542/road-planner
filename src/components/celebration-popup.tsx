@@ -10,8 +10,9 @@ type CelebrationPopupProps = {
   closeLabel?: string;
 };
 
-// Small, dependency-free confetti burst painted on a canvas once when the
-// popup mounts.
+// Full-screen, dependency-free confetti that keeps raining down for a few
+// seconds instead of a quick single burst — painted once when the popup
+// mounts. Covers the whole viewport so it isn't trapped inside the modal.
 function ConfettiCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rafRef = useRef(0);
@@ -24,70 +25,93 @@ function ConfettiCanvas() {
     }
 
     const resize = () => {
-      canvas.width = Math.max(canvas.offsetWidth, 1);
-      canvas.height = Math.max(canvas.offsetHeight, 1);
+      canvas.width = Math.ceil(Math.max(canvas.offsetWidth, 1));
+      canvas.height = Math.ceil(Math.max(canvas.offsetHeight, 1));
     };
     resize();
     window.addEventListener("resize", resize);
 
     const colors = ["#2563eb", "#16a34a", "#ea580c", "#7c3aed", "#d946ef", "#f59e0b"];
-    const particles = Array.from({ length: 110 }, () => {
-      // Spread the burst across the whole width so confetti fills the screen,
-      // starting low and shooting upward so it rains back down over the text.
-      const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.6;
-      const speed = 5 + Math.random() * 10;
+    const particles: Array<{
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      size: number;
+      color: string;
+      life: number;
+      maxLife: number;
+      rotation: number;
+      rotationSpeed: number;
+      flutter: number;
+      flutterSpeed: number;
+    }> = [];
+    let startTime: number | null = null;
+    const emitDurationMs = 1600; // keep spawning new confetti for this long
+    let active = true;
+
+    const spawn = () => {
       return {
         x: Math.random() * canvas.width,
-        y: canvas.height * 0.8,
-        vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed,
-        size: 3 + Math.random() * 5,
+        y: -Math.random() * 60, // start above the screen so it falls into view
+        vx: (Math.random() - 0.5) * 1.2, // gentle horizontal drift
+        vy: 1.6 + Math.random() * 2.2, // falling speed
+        size: 3.5 + Math.random() * 5,
         color: colors[Math.floor(Math.random() * colors.length)],
-        life: 80 + Math.random() * 90,
+        life: 140 + Math.random() * 100,
         maxLife: 0,
         rotation: Math.random() * Math.PI * 2,
-        rotationSpeed: (Math.random() - 0.5) * 0.3,
+        rotationSpeed: (Math.random() - 0.5) * 0.25,
+        flutter: Math.random() * Math.PI * 2,
+        flutterSpeed: 0.05 + Math.random() * 0.1,
       };
-    });
-    // Track each particle's full lifespan so the fade plays out smoothly over
-    // the whole flight instead of snapping at the very end.
-    particles.forEach((p) => {
-      p.maxLife = p.life;
-    });
+    };
 
-    let active = true;
-    const tick = () => {
+    particles.push(spawn());
+    particles[0].maxLife = particles[0].life;
+
+    const tick = (time: number) => {
       if (!active) {
         return;
+      }
+
+      if (startTime === null) {
+        startTime = time;
+      }
+      const elapsed = time - startTime;
+
+      // Keep spawning confetti during the emission window so it rains
+      // continuously instead of popping once and vanishing.
+      if (elapsed < emitDurationMs && Math.random() < 0.25) {
+        const p = spawn();
+        p.maxLife = p.life;
+        particles.push(p);
       }
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
       let alive = 0;
-      for (const particle of particles) {
-        if (particle.life <= 0) {
+      for (let i = particles.length - 1; i >= 0; i -= 1) {
+        const p = particles[i];
+        if (p.life <= 0) {
+          particles.splice(i, 1);
           continue;
         }
 
         alive += 1;
-        particle.x += particle.vx;
-        particle.y += particle.vy;
-        particle.vy += 0.17; // gentler gravity, longer float
-        particle.vx *= 0.96; // light air resistance
-        particle.rotation += particle.rotationSpeed;
-        particle.life -= 1;
+        p.x += p.vx + Math.sin(p.flutter) * 0.6;
+        p.y += p.vy;
+        p.vy += 0.12; // gentle gravity
+        p.rotation += p.rotationSpeed;
+        p.flutter += p.flutterSpeed;
+        p.life -= 1;
 
         ctx.save();
-        ctx.translate(particle.x, particle.y);
-        ctx.rotate(particle.rotation);
-        ctx.globalAlpha = Math.min(1, particle.life / particle.maxLife);
-        ctx.fillStyle = particle.color;
-        ctx.fillRect(
-          -particle.size / 2,
-          -particle.size / 2,
-          particle.size,
-          particle.size,
-        );
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rotation);
+        ctx.globalAlpha = Math.min(1, p.life / p.maxLife);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size);
         ctx.restore();
       }
 
