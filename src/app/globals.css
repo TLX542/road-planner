@@ -1229,6 +1229,104 @@ input:disabled {
   font-size: 0.9rem;
 }
 
+/* ---------- HQ stock editor: slimmer, friendlier buttons ---------- */
+
+.hqStockBtn {
+  padding: 0.17rem 0.55rem;
+  min-width: 2.1rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+.hqStockBtn:hover:not(:disabled) {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+.hqStockBtn:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.hqStockAddBtn {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+.hqStockAddBtn:hover:not(:disabled) {
+  background: var(--primary-strong);
+  border-color: var(--primary-strong);
+}
+
+.hqStockRemoveBtn {
+  background: transparent;
+  color: var(--danger);
+  border-color: var(--danger);
+}
+.hqStockRemoveBtn:hover:not(:disabled) {
+  background: var(--danger);
+  color: #fff;
+}
+
+/* Slightly tighter action row at the bottom of the HQ stock editor. */
+.hqStockModal .commentModalActions {
+  gap: 0.5rem;
+}
+.hqStockModal .commentModalActions button {
+  padding: 0.42rem 1rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+  border-radius: 0.6rem;
+}
+
+/* ---------- Celebration: last agency marked visited ---------- */
+
+.celebrationPopup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.75rem;
+  padding: 0.95rem 1.15rem 1.15rem;
+}
+
+.celebrationPopup h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  letter-spacing: 0.01em;
+}
+
+.celebrationPopup p {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.celebrationConfetti {
+  width: 100%;
+  height: 115px;
+  display: block;
+  pointer-events: none;
+}
+
+.celebrationClose {
+  border: 1px solid var(--primary);
+  border-radius: 0.6rem;
+  background: var(--primary);
+  color: #fff;
+  padding: 0.45rem 1.15rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.celebrationClose:hover:enabled {
+  background: var(--primary-strong);
+}
+
 /* ---------- Mobile bottom sheets ---------- */
 
 /* Hidden on desktop: the drag handle / peek strip used to open & close each

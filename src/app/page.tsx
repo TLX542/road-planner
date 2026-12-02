@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AddressAutocomplete } from "@/components/address-autocomplete";
 import { AgencyCommentModal } from "@/components/agency-comment-modal";
 import { AgencyEditorModal } from "@/components/agency-editor-modal";
+import { CelebrationPopup } from "@/components/celebration-popup";
 import { HqStockModal } from "@/components/hq-stock-modal";
 import { ScreenTallyPanel } from "@/components/screen-tally-panel";
 import { TripMap, type AgencyClickMode, type AgencyMarker } from "@/components/trip-map";
@@ -125,6 +126,9 @@ export default function Home() {
   // that row's button shows a busy state rather than the whole modal.
   const [hqStockRemovingKey, setHqStockRemovingKey] = useState<string | null>(null);
   const [hqStockError, setHqStockError] = useState("");
+// Opened once marking the last unvisited agency as visited actually saves —
+// the trip's screen prep is done, celebrated with confetti and a message.
+const [celebrationOpen, setCelebrationOpen] = useState(false);
 
   // Sync with the theme the inline layout script already applied, without
   // fighting SSR (see layout.tsx for the pre-hydration script).
@@ -345,6 +349,11 @@ export default function Home() {
       const nextState = (currentState + 1) % 3;
       const nextVisited = nextState === 1;
 
+      // Only worth celebrating when this click is what visits the last
+      // remaining unvisited agency.
+      const unvisitedBefore = agencies.filter((agency) => !agency.visited).length;
+      const isLastUnvisited = unvisitedBefore === 1 && nextVisited;
+
       setAgencies((current) =>
         current.map((agency) =>
           agency.id === agencyId ? { ...agency, state: nextState, visited: nextVisited } : agency
@@ -359,6 +368,9 @@ export default function Home() {
         .then((response) => {
           if (!response.ok) {
             throw new Error("Échec de l'enregistrement de l'état de l'agence.");
+          }
+          if (isLastUnvisited) {
+            setCelebrationOpen(true);
           }
         })
         .catch(() => {
@@ -1347,10 +1359,10 @@ export default function Home() {
             <div className="sectionHeading">
               <h2>Étapes</h2>
               <div className="sectionHeadingActions">
-                <button type="button" className="clearStopsButton" onClick={clearStops} disabled={trip.loading || !canClearStops}>
+                <button type="button" className="clearStopsButton" onClick={clearStops} disabled={Boolean(trip.loading || !canClearStops)}>
                   Tout effacer
                 </button>
-                <button type="button" onClick={addStop} disabled={trip.loading}>
+                <button type="button" onClick={addStop} disabled={Boolean(trip.loading)}>
                   + Ajouter une étape
                 </button>
               </div>
@@ -1382,7 +1394,7 @@ export default function Home() {
                     className="stopDragHandle"
                     role="button"
                     aria-label={`Glisser pour déplacer l'étape ${index + 1}`}
-                    aria-disabled={trip.loading}
+                    aria-disabled={Boolean(trip.loading)}
                     title="Glisser pour réordonner"
                     onPointerDown={handleStopHandlePointerDown(index)}
                   >
@@ -1539,6 +1551,16 @@ export default function Home() {
           onRemove={(brand, model) => void removeHqStockEntry(brand, model)}
           onAdd={(brand, model) => void addHqStockEntryWithBrandModel(brand, model)}
           onClose={closeHqStockEditor}
+        />
+      ) : null}
+
+      {celebrationOpen ? (
+        <CelebrationPopup
+          open={celebrationOpen}
+          onClose={() => setCelebrationOpen(false)}
+          title="Ça y’est, c’est fini !"
+          body="J’espère que tout le monde est content du résultat, et que vous n’aurez pas trop de soucis avec les gens qui débranchent tout en voulant déplacer leur bureau, ou que leurs écrans se soient magiquement inversés alors qu’ils n’ont « rien fait »."
+          closeLabel="Un peu de repos maintenant !"
         />
       ) : null}
 
